@@ -99,7 +99,8 @@ MERGE (permiso)-[:SOBRE]->(recurso);
 // -----------------------------------------------------------------
 // 4. Roles y jerarquia
 //    JEFE -> HEREDA_DE -> VENDEDOR -> HEREDA_DE -> CLIENTE
-//    ADMIN_PLATAFORMA -> HEREDA_DE -> ADMIN_ESCUELA
+//    ADMIN_PLATAFORMA -> HEREDA_DE -> ADMIN_ESCUELA -> HEREDA_DE -> CLIENTE
+//    (el admin de escuela tambien pide y recoge, como en la matriz RBAC)
 // -----------------------------------------------------------------
 UNWIND [
   {nombre: "CLIENTE",          descripcion: "Comprador: ve el catalogo y pide"},
@@ -114,6 +115,7 @@ SET rol.descripcion = r.descripcion;
 UNWIND [
   ["JEFE", "VENDEDOR"],
   ["VENDEDOR", "CLIENTE"],
+  ["ADMIN_ESCUELA", "CLIENTE"],
   ["ADMIN_PLATAFORMA", "ADMIN_ESCUELA"]
 ] AS par
 MATCH (hijo:Rol {nombre: par[0]}), (padre:Rol {nombre: par[1]})
