@@ -219,6 +219,9 @@ const ProductoSchema = new mongoose.Schema({
   // Solo para la categoria "Extras": categorias del menu donde se ofrece el extra
   // (ej. ["Café", "Licuados"] para la leche de soya). Vacia = se ofrece en todo el menu.
   aplicaA: { type: [{ type: String, trim: true }], default: [] },
+  // Extras (productos de la categoria "Extras" de la misma cafeteria) que se le
+  // pueden agregar a ESTE producto. Si tiene, mandan sobre aplicaA de cada extra.
+  extras: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Producto" }], default: [] },
   // Minutos que tarda en prepararse una orden; sirve para calcular la hora de recogida
   tiempoPreparacionMin: {
     type: Number,
@@ -264,6 +267,8 @@ const PedidoSchema = new mongoose.Schema({
   // ---- Pickup ----
   tiempoEstimadoMin: { type: Number, min: 0 },
   horaRecogida: { type: Date },
+  // Hora que pidio el comprador (si programo su pedido); al aceptarlo no se adelanta
+  horaSolicitada: { type: Date },
   // Codigo que el comprador muestra al recoger (solo el lo ve)
   codigoRecogida: { type: String },
   notas: { type: String, trim: true, default: "", maxlength: [200, "Las notas no pueden pasar de 200 caracteres."] }

@@ -129,6 +129,9 @@ type Producto {
   etiqueta: String!
   # Solo para extras: categorias donde se ofrecen (ej. ["Café"]); vacia = en todo el menu
   aplicaA: [String!]!
+  # Ids de los extras que se le pueden agregar a este producto. Si esta vacia,
+  # se usan las categorias (aplicaA) de cada extra.
+  extras: [ID!]!
   # Minutos que tarda una orden; se usa para calcular la hora de recogida
   tiempoPreparacionMin: Int!
   # true si el vendedor lo pauso o ya no hay stock
@@ -323,6 +326,8 @@ input ProductoCambiosInput {
   destacado: Boolean
   etiqueta: String
   aplicaA: [String!]
+  # Extras de la misma cafeteria que se le pueden agregar a este producto
+  extras: [ID!]
   disponible: Boolean
   tiempoPreparacionMin: Int
 }
@@ -509,9 +514,11 @@ type Mutation {
     destacado: Boolean
     etiqueta: String
     aplicaA: [String!]
+    extras: [ID!]
     tiempoPreparacionMin: Int
   ): Producto!
-  # VENDEDOR o JEFE de la cafeteria: edita un platillo
+  # VENDEDOR o JEFE de la cafeteria: edita un platillo. El tiempoPreparacionMin
+  # solo lo puede cambiar el JEFE (dueno); el vendedor recibe 403 si lo intenta.
   actualizarProducto(productoId: ID!, cambios: ProductoCambiosInput!): Producto!
   # VENDEDOR o JEFE: marca un platillo como agotado o disponible
   cambiarDisponibilidadProducto(productoId: ID!, disponible: Boolean!): Producto!
@@ -529,6 +536,8 @@ type Mutation {
     usuarioId: ID @deprecated(reason: "El pedido siempre es del usuario de la sesion.")
   ): Pedido!
   # VENDEDOR o JEFE. Para pasar a ENTREGADO se pide el codigo de recogida del comprador.
+  # Al pasar a ACEPTADO empieza a contar el tiempo: se recalcula la hora de recogida
+  # con lo que la cocina tiene por delante en ese momento.
   actualizarEstadoPedido(pedidoId: ID!, nuevoEstado: String!, codigoRecogida: String): Pedido!
   # Comprador: cancela su pedido mientras siga PENDIENTE; se regresa el stock
   cancelarPedido(pedidoId: ID!): Pedido!
