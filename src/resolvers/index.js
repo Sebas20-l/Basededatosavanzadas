@@ -11,7 +11,8 @@ import {
   CafeteriaModel,
   UsuarioModel,
   ProductoModel,
-  PedidoModel
+  PedidoModel,
+  NegocioModel
 } from "../infrastructure/mongoose-models.js";
 import {
   Moneda,
@@ -28,9 +29,12 @@ import {
   quitarDeCola,
   estadoCola,
   posicionEnCola,
+  minutosEnColaDe,
   CAPACIDAD_PARALELA
 } from "../infrastructure/cola.js";
-import { notificar, leerNotificaciones } from "../infrastructure/notificaciones.js";
+import { esCategoriaExtras, idsUnicos, tiempoAlAceptar } from "../domain/cocina.js";
+import { notificar, avisarPedidoNuevo, leerNotificaciones } from "../infrastructure/notificaciones.js";
+import { registrarDispositivo, quitarDispositivo } from "../infrastructure/push.js";
 import {
   registrarEvento,
   eventosDePedido,
@@ -129,10 +133,36 @@ function mapProducto(doc) {
     destacado: doc.destacado ?? false,
     etiqueta: doc.etiqueta ?? "",
     aplicaA: doc.aplicaA ?? [],
+    extras: (doc.extras ?? []).map(String),
     tiempoPreparacionMin: doc.tiempoPreparacionMin ?? 5,
     agotado: !doc.disponible || doc.inventario.stock <= 0,
     cafeteriaId: doc.cafeteriaId
   };
+}
+
+// Solo el dueno de la cafeteria (o la plataforma) decide cuanto tarda cada platillo:
+// el vendedor puede editar el menu, pero no los tiempos de cocina.
+const TIEMPO_POR_DEFECTO = 5;
+async function validarCambioDeTiempo(contexto, cafeteriaId, tiempoNuevo, tiempoActual) {
+  if (tiempoNuevo === undefined || tiempoNuevo === null || tiempoNuevo === tiempoActual) return;
+  const { usuarioId } = requerirSesion(contexto);
+  if (!(await puede(usuarioId, "NEGOCIO_ADMINISTRAR", { cafeteriaId }))) {
+    throw prohibido("Solo el dueno de la cafeteria puede cambiar los tiempos de preparacion.");
+  }
+}
+
+// Extras que se le pueden agregar a un producto: tienen que ser productos de la
+// categoria "Extras" de la MISMA cafeteria (y no el producto mismo).
+async function extrasValidados(cafeteriaId, ids, productoId = null) {
+  const limpios = idsUnicos(ids).filter(id => id !== String(productoId ?? ""));
+  if (!limpios.length) return [];
+  limpios.forEach(id => validarId(id, "extra"));
+  const docs = await ProductoModel.find({ _id: { $in: limpios }, cafeteriaId }).select("categoria");
+  const validos = new Set(docs.filter(d => esCategoriaExtras(d.categoria)).map(d => String(d._id)));
+  if (limpios.some(id => !validos.has(id))) {
+    throw datoInvalido("Solo puedes agregar extras de esta misma cafeteria (categoria Extras).");
+  }
+  return limpios;
 }
 
 // Categorias donde se ofrece un extra: sin espacios sobrantes, vacias ni repetidas.
@@ -216,6 +246,17 @@ function mensajeDeEstado(pedido) {
   }
 }
 
+// Quienes atienden la cafeteria: sus vendedores y el dueño del negocio
+async function personalDeCafeteria(cafeteria) {
+  const [vendedores, negocio] = await Promise.all([
+    UsuarioModel.find({ rol: ROLES.VENDEDOR, cafeteriaId: cafeteria._id }).select("_id"),
+    cafeteria.negocioId ? NegocioModel.findById(cafeteria.negocioId).select("duenoId") : null
+  ]);
+  const ids = vendedores.map(v => String(v._id));
+  if (negocio?.duenoId) ids.push(String(negocio.duenoId));
+  return ids;
+}
+
 // Regresa al inventario lo que el pedido habia descontado
 async function devolverStock(pedido, session) {
   for (const item of pedido.items) {
@@ -236,6 +277,23 @@ async function cambiarEstado(pedido, claveNueva, usuarioId) {
 
   pedido.estado = estadoNuevo.clave;
   pedido.historial.push({ estado: estadoNuevo.clave, fecha: new Date(), usuarioId });
+
+  // Al aceptarlo empieza a contar su tiempo: lo que la cocina tiene por delante
+  // en este momento mas su propia preparacion (no desde que se hizo el pedido)
+  if (estadoNuevo.clave === "ACEPTADO") {
+    const cola = await minutosEnColaDe(pedido.cafeteriaId, pedido._id);
+    if (cola) {
+      const tiempo = tiempoAlAceptar({
+        ahora: new Date(),
+        minutosAntes: cola.minutosAntes,
+        preparacionMin: cola.preparacionMin,
+        capacidadParalela: CAPACIDAD_PARALELA,
+        horaSolicitada: pedido.horaSolicitada
+      });
+      pedido.horaRecogida = tiempo.horaRecogida;
+      pedido.tiempoEstimadoMin = tiempo.tiempoEstimadoMin;
+    }
+  }
 
   let guardado;
   if (estadoNuevo.clave === "CANCELADO") {
@@ -268,6 +326,15 @@ async function cambiarEstado(pedido, claveNueva, usuarioId) {
   // El reporte de mas vendidos cuenta pedidos ENTREGADO: puede cambiar
   await invalidarCache(clavesCache.productosMasVendidos(guardado.cafeteriaId));
   return guardado;
+}
+
+// Los tokens de FCM son largos (~150+ caracteres) y sin espacios
+function validarTokenFcm(token) {
+  const limpio = String(token ?? "").trim();
+  if (limpio.length < 20 || limpio.length > 4096 || /\s/.test(limpio)) {
+    throw datoInvalido("El token del dispositivo no es valido.");
+  }
+  return limpio;
 }
 
 // "AAAA-MM-DD"; si no se manda, hoy en la zona horaria de la escuela
@@ -450,6 +517,13 @@ export const resolvers = {
         const docs = await EstadoPedidoModel.find({}).sort({ orden: 1 });
         return docs.map(mapEstadoPedido);
       }),
+
+    // ADMIN_PLATAFORMA: todas las escuelas, tambien las suspendidas, para reactivarlas
+    escuelasPlataforma: async (_, __, contexto) => {
+      await autorizar(contexto, "PLATAFORMA_ADMINISTRAR");
+      const docs = await EscuelaModel.find({}).sort({ activa: -1, nombre: 1 });
+      return docs.map(mapEscuela);
+    },
 
     // Catalogo publico: solo escuelas activas (ver tambien catalogoEscuelas)
     escuelas: async () => {
@@ -722,6 +796,21 @@ export const resolvers = {
       return cerrarSesion(jti);
     },
 
+    // ---- Notificaciones push ----
+    // La app manda su token de FCM al iniciar sesion y cada vez que Firebase lo cambia
+    registrarDispositivo: async (_, { token }, contexto) => {
+      const { usuarioId } = requerirSesion(contexto);
+      await registrarDispositivo(usuarioId, validarTokenFcm(token));
+      return true;
+    },
+
+    // Antes de cerrar sesion, para que ese telefono deje de recibir avisos de la cuenta
+    quitarDispositivo: async (_, { token }, contexto) => {
+      const { usuarioId } = requerirSesion(contexto);
+      await quitarDispositivo(usuarioId, validarTokenFcm(token));
+      return true;
+    },
+
     // ---- Catalogos ----
     registrarMoneda: async (_, { codigo, nombre, simbolo, decimales }, contexto) => {
       await autorizar(contexto, "PLATAFORMA_ADMINISTRAR");
@@ -737,7 +826,7 @@ export const resolvers = {
     // ---- Productos e inventario ----
     registrarProducto: async (_, {
       nombre, precio, disponible, inventario, cafeteriaId,
-      descripcion, categoria, imagenUrl, destacado, etiqueta, aplicaA, tiempoPreparacionMin
+      descripcion, categoria, imagenUrl, destacado, etiqueta, aplicaA, extras, tiempoPreparacionMin
     }, contexto) => {
       validarId(cafeteriaId, "cafeteria");
       // Solo quien vende en esa cafeteria (o su jefe) puede agregar al menu
@@ -746,6 +835,9 @@ export const resolvers = {
       if (!cafeteria) {
         throw new Error("La cafeteria indicada no existe.");
       }
+
+      // El tiempo de cocina lo pone el dueno; si el vendedor da de alta, queda el de por defecto
+      await validarCambioDeTiempo(contexto, cafeteriaId, tiempoPreparacionMin, TIEMPO_POR_DEFECTO);
 
       // El precio debe estar en una moneda del catalogo y respetar sus decimales
       const precioFinal = await precioValidado(precio);
@@ -779,6 +871,7 @@ export const resolvers = {
         destacado,
         etiqueta,
         aplicaA: categoriasLimpias(aplicaA),
+        extras: await extrasValidados(cafeteriaId, extras),
         tiempoPreparacionMin: productoDominio.tiempoPreparacionMin,
         cafeteriaId
       }).save().catch(error => { throw validacionMongoose(error); });
@@ -795,6 +888,9 @@ export const resolvers = {
         throw datoInvalido("El producto no existe.");
       }
       await autorizar(contexto, "PRODUCTO_GESTIONAR", { cafeteriaId: producto.cafeteriaId });
+      await validarCambioDeTiempo(
+        contexto, producto.cafeteriaId, cambios.tiempoPreparacionMin, producto.tiempoPreparacionMin ?? TIEMPO_POR_DEFECTO
+      );
 
       const campos = ["nombre", "descripcion", "categoria", "imagenUrl", "destacado",
         "etiqueta", "disponible", "tiempoPreparacionMin"];
@@ -805,6 +901,9 @@ export const resolvers = {
       }
       if (cambios.aplicaA !== undefined && cambios.aplicaA !== null) {
         producto.aplicaA = categoriasLimpias(cambios.aplicaA);
+      }
+      if (cambios.extras !== undefined && cambios.extras !== null) {
+        producto.extras = await extrasValidados(producto.cafeteriaId, cambios.extras, producto._id);
       }
       if (cambios.precio) {
         producto.precio = await precioValidado(cambios.precio);
@@ -992,6 +1091,7 @@ export const resolvers = {
                 historial: [{ estado: estadoInicial.clave, fecha: ahora, usuarioId }],
                 tiempoEstimadoMin: Math.round((recogida - ahora) / 60000),
                 horaRecogida: recogida,
+                horaSolicitada: horaRecogida ? recogida : undefined,
                 codigoRecogida: String(randomInt(0, 10000)).padStart(4, "0"),
                 notas: notas ?? ""
               }
@@ -1023,6 +1123,10 @@ export const resolvers = {
         fecha: pedidoGuardado.createdAt,
         metricas: { pedidos: 1, piezas: [...cantidades.values()].reduce((a, b) => a + b, 0) }
       });
+      // Push a la cocina; si falla la consulta, el pedido ya quedo hecho
+      personalDeCafeteria(cafeteria)
+        .then(ids => avisarPedidoNuevo(ids, pedidoGuardado))
+        .catch(error => console.warn(`[PUSH] Sin aviso de pedido nuevo: ${error.message}`));
       return mapPedido(pedidoGuardado);
     },
 

@@ -8,6 +8,7 @@
 // Un pedido entra al crearse y sale cuando esta LISTO, ENTREGADO o CANCELADO.
 
 import { redisClient } from "./redis.js";
+import { minutosAntesDe } from "../domain/cocina.js";
 
 export const CAPACIDAD_PARALELA = parseInt(process.env.CAPACIDAD_PARALELA) || 2;
 
@@ -37,6 +38,17 @@ export async function estadoCola(cafeteriaId) {
     pedidos: minutos.length,
     minutos: minutos.reduce((suma, valor) => suma + (parseInt(valor) || 0), 0)
   };
+}
+
+// Minutos de cocina que van antes de este pedido y los suyos; null si ya no esta en la cola
+export async function minutosEnColaDe(cafeteriaId, pedidoId) {
+  const [orden, minutos] = await Promise.all([
+    redisClient.zRange(claveCola(cafeteriaId), 0, -1),
+    redisClient.hGetAll(claveMinutos(cafeteriaId))
+  ]);
+  const minutosAntes = minutosAntesDe(orden, minutos, pedidoId);
+  if (minutosAntes === null) return null;
+  return { minutosAntes, preparacionMin: parseInt(minutos[String(pedidoId)]) || 0 };
 }
 
 // 1 = el siguiente en salir; null si el pedido ya no esta en la cola
