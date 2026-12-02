@@ -394,6 +394,8 @@ type Query {
   miNegocio: Negocio
   # JEFE: los vendedores de sus cafeterias
   misVendedores: [Usuario!]!
+  # ADMIN_PLATAFORMA: todas las escuelas, tambien las suspendidas
+  escuelasPlataforma: [Escuela!]!
   # ADMIN_PLATAFORMA: negocios por estado (ej. los que esperan aprobacion), mas nuevos primero
   negociosPorEstado(estado: EstadoNegocio!): [Negocio!]!
 
@@ -442,6 +444,10 @@ type Mutation {
   login(correo: String!, password: String!): SesionPayload!
   # Protegida: borra sesion:<jti> en Redis, el token queda revocado al instante
   logout: Boolean!
+  # Protegida: guarda el token de FCM del telefono para mandarle notificaciones push
+  registrarDispositivo(token: String!): Boolean!
+  # Protegida: ese telefono deja de recibir push de la cuenta (se llama antes del logout)
+  quitarDispositivo(token: String!): Boolean!
   # Registro publico de compradores (CLIENTE): crea la cuenta y ya devuelve su sesion.
   # Se manda escuelaId (elegida del catalogo) o nombreEscuela (escrita a mano): si no
   # existe una escuela con ese nombre se crea con ciudadEscuela y queda en el catalogo.

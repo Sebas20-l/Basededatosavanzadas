@@ -4,8 +4,11 @@
 //                                La app los lee con la query misNotificaciones.
 //   PUBLISH pedidos:usuario:<id> Canal Pub/Sub para quien quiera escuchar en
 //                                tiempo real (ej. un servicio de push o websockets).
+//   Push FCM                     Ademas llega al telefono (ver push.js).
 
 import { redisClient } from "./redis.js";
+import { enviarPush } from "./push.js";
+import { tituloDeEstado, avisoPedidoNuevo } from "../domain/avisos.js";
 
 const MAXIMO = 50;
 const TTL_SEGUNDOS = 7 * 24 * 60 * 60;
@@ -28,6 +31,19 @@ export async function notificar(usuarioId, { pedidoId, estado, mensaje }) {
     .publish(canalUsuario(usuarioId), aviso)
     .exec();
   console.log(`[AVISO] ${canalUsuario(usuarioId)}: ${mensaje}`);
+  // Sin await: el push no frena la respuesta al vendedor (enviarPush nunca lanza)
+  enviarPush([usuarioId], {
+    titulo: tituloDeEstado(estado),
+    cuerpo: mensaje,
+    datos: { tipo: "PEDIDO_ESTADO", pedidoId: String(pedidoId), estado }
+  });
+}
+
+// Al vendedor y al dueño cuando entra un pedido. Solo push: misNotificaciones
+// es la lista del comprador.
+export function avisarPedidoNuevo(destinatarios, pedido) {
+  if (!destinatarios.length) return;
+  enviarPush(destinatarios, avisoPedidoNuevo(pedido));
 }
 
 export async function leerNotificaciones(usuarioId, limite = 20) {

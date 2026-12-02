@@ -11,7 +11,8 @@ import {
   CafeteriaModel,
   UsuarioModel,
   ProductoModel,
-  PedidoModel
+  PedidoModel,
+  NegocioModel
 } from "../infrastructure/mongoose-models.js";
 import {
   Moneda,
@@ -30,7 +31,8 @@ import {
   posicionEnCola,
   CAPACIDAD_PARALELA
 } from "../infrastructure/cola.js";
-import { notificar, leerNotificaciones } from "../infrastructure/notificaciones.js";
+import { notificar, avisarPedidoNuevo, leerNotificaciones } from "../infrastructure/notificaciones.js";
+import { registrarDispositivo, quitarDispositivo } from "../infrastructure/push.js";
 import {
   registrarEvento,
   eventosDePedido,
@@ -216,6 +218,17 @@ function mensajeDeEstado(pedido) {
   }
 }
 
+// Quienes atienden la cafeteria: sus vendedores y el dueño del negocio
+async function personalDeCafeteria(cafeteria) {
+  const [vendedores, negocio] = await Promise.all([
+    UsuarioModel.find({ rol: ROLES.VENDEDOR, cafeteriaId: cafeteria._id }).select("_id"),
+    cafeteria.negocioId ? NegocioModel.findById(cafeteria.negocioId).select("duenoId") : null
+  ]);
+  const ids = vendedores.map(v => String(v._id));
+  if (negocio?.duenoId) ids.push(String(negocio.duenoId));
+  return ids;
+}
+
 // Regresa al inventario lo que el pedido habia descontado
 async function devolverStock(pedido, session) {
   for (const item of pedido.items) {
@@ -268,6 +281,15 @@ async function cambiarEstado(pedido, claveNueva, usuarioId) {
   // El reporte de mas vendidos cuenta pedidos ENTREGADO: puede cambiar
   await invalidarCache(clavesCache.productosMasVendidos(guardado.cafeteriaId));
   return guardado;
+}
+
+// Los tokens de FCM son largos (~150+ caracteres) y sin espacios
+function validarTokenFcm(token) {
+  const limpio = String(token ?? "").trim();
+  if (limpio.length < 20 || limpio.length > 4096 || /\s/.test(limpio)) {
+    throw datoInvalido("El token del dispositivo no es valido.");
+  }
+  return limpio;
 }
 
 // "AAAA-MM-DD"; si no se manda, hoy en la zona horaria de la escuela
@@ -450,6 +472,13 @@ export const resolvers = {
         const docs = await EstadoPedidoModel.find({}).sort({ orden: 1 });
         return docs.map(mapEstadoPedido);
       }),
+
+    // ADMIN_PLATAFORMA: todas las escuelas, tambien las suspendidas, para reactivarlas
+    escuelasPlataforma: async (_, __, contexto) => {
+      await autorizar(contexto, "PLATAFORMA_ADMINISTRAR");
+      const docs = await EscuelaModel.find({}).sort({ activa: -1, nombre: 1 });
+      return docs.map(mapEscuela);
+    },
 
     // Catalogo publico: solo escuelas activas (ver tambien catalogoEscuelas)
     escuelas: async () => {
@@ -720,6 +749,21 @@ export const resolvers = {
     logout: async (_, __, contexto) => {
       const { jti } = requerirSesion(contexto);
       return cerrarSesion(jti);
+    },
+
+    // ---- Notificaciones push ----
+    // La app manda su token de FCM al iniciar sesion y cada vez que Firebase lo cambia
+    registrarDispositivo: async (_, { token }, contexto) => {
+      const { usuarioId } = requerirSesion(contexto);
+      await registrarDispositivo(usuarioId, validarTokenFcm(token));
+      return true;
+    },
+
+    // Antes de cerrar sesion, para que ese telefono deje de recibir avisos de la cuenta
+    quitarDispositivo: async (_, { token }, contexto) => {
+      const { usuarioId } = requerirSesion(contexto);
+      await quitarDispositivo(usuarioId, validarTokenFcm(token));
+      return true;
     },
 
     // ---- Catalogos ----
@@ -1023,6 +1067,10 @@ export const resolvers = {
         fecha: pedidoGuardado.createdAt,
         metricas: { pedidos: 1, piezas: [...cantidades.values()].reduce((a, b) => a + b, 0) }
       });
+      // Push a la cocina; si falla la consulta, el pedido ya quedo hecho
+      personalDeCafeteria(cafeteria)
+        .then(ids => avisarPedidoNuevo(ids, pedidoGuardado))
+        .catch(error => console.warn(`[PUSH] Sin aviso de pedido nuevo: ${error.message}`));
       return mapPedido(pedidoGuardado);
     },
 
