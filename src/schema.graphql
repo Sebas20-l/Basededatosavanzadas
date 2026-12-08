@@ -134,6 +134,8 @@ type Producto {
   extras: [ID!]!
   # Minutos que tarda una orden; se usa para calcular la hora de recogida
   tiempoPreparacionMin: Int!
+  # Ya esta listo para entregar (ej. aguas): no suma minutos ni espera la fila
+  sinPreparacion: Boolean!
   # true si el vendedor lo pauso o ya no hay stock
   agotado: Boolean!
   cafeteriaId: ID!
@@ -330,6 +332,7 @@ input ProductoCambiosInput {
   extras: [ID!]
   disponible: Boolean
   tiempoPreparacionMin: Int
+  sinPreparacion: Boolean
 }
 
 input ItemPedidoInput {
@@ -516,9 +519,11 @@ type Mutation {
     aplicaA: [String!]
     extras: [ID!]
     tiempoPreparacionMin: Int
+    sinPreparacion: Boolean
   ): Producto!
   # VENDEDOR o JEFE de la cafeteria: edita un platillo. El tiempoPreparacionMin
-  # solo lo puede cambiar el JEFE (dueno); el vendedor recibe 403 si lo intenta.
+  # y sinPreparacion solo los puede cambiar el JEFE (dueno); el vendedor recibe
+  # 403 si lo intenta.
   actualizarProducto(productoId: ID!, cambios: ProductoCambiosInput!): Producto!
   # VENDEDOR o JEFE: marca un platillo como agotado o disponible
   cambiarDisponibilidadProducto(productoId: ID!, disponible: Boolean!): Producto!

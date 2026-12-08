@@ -36,7 +36,10 @@ export function minutosAntesDe(ordenIds, minutos, pedidoId) {
  * su propia preparacion. Si el comprador pidio una hora mas tarde, se respeta.
  */
 export function tiempoAlAceptar({ ahora, minutosAntes, preparacionMin, capacidadParalela = 1, horaSolicitada = null }) {
-  const espera = Math.ceil(Math.max(0, minutosAntes) / Math.max(1, capacidadParalela));
+  // Un pedido sin nada que cocinar (preparacion 0) no espera la fila
+  const espera = preparacionMin > 0
+    ? Math.ceil(Math.max(0, minutosAntes) / Math.max(1, capacidadParalela))
+    : 0;
   const total = espera + Math.max(0, preparacionMin);
   let horaRecogida = new Date(ahora.getTime() + total * 60 * 1000);
   if (horaSolicitada && horaSolicitada > horaRecogida) {
