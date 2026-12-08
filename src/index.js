@@ -8,6 +8,8 @@ import { conectarBaseDatos } from "./infrastructure/db.js";
 import { conectarRedis } from "./infrastructure/redis.js";
 import { conectarNeo4j } from "./infrastructure/neo4j.js";
 import { conectarScylla } from "./infrastructure/scylla.js";
+import { avisarEstadoPush } from "./infrastructure/push.js";
+import { avisarEstadoCorreo } from "./infrastructure/correo.js";
 import { initRabbitMQ } from "./infrastructure/rabbitmq.js";
 import { construirContexto } from "./infrastructure/auth.js";
 import { resolvers } from "./resolvers/index.js";
@@ -19,6 +21,8 @@ await conectarBaseDatos();
 await conectarRedis();
 await conectarNeo4j();
 await conectarScylla();
+avisarEstadoPush();
+avisarEstadoCorreo();
 // Auditoria asincrona: si RabbitMQ no esta, la API arranca en modo degradado
 await initRabbitMQ();
 
