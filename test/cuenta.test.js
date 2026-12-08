@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  codigoCorrecto, correoDeRecuperacion, generarCodigo, hashCodigo, limpiarNombre, problemaConPassword
+  codigoCorrecto, correoDeRecuperacion, correoDeVerificacion, generarCodigo, hashCodigo, limpiarNombre, problemaConPassword
 } from "../src/domain/cuenta.js";
 import { construirCorreo, correoConfigurado, enviarCorreo } from "../src/infrastructure/correo.js";
 
@@ -36,6 +36,13 @@ test("el correo de recuperacion no deja meter HTML en el nombre", () => {
   const { html, texto } = correoDeRecuperacion("<b>Ana</b>", "123456");
   assert.ok(html.includes("&lt;b&gt;Ana&lt;/b&gt;"));
   assert.ok(texto.includes("123456"));
+});
+
+test("el correo para confirmar la cuenta lleva el codigo y escapa el nombre", () => {
+  const { asunto, html, texto } = correoDeVerificacion("<i>Luis</i>", "654321");
+  assert.match(asunto, /Confirma tu correo/);
+  assert.ok(texto.includes("654321") && html.includes("654321"));
+  assert.ok(html.includes("&lt;i&gt;Luis&lt;/i&gt;"));
 });
 
 const env = { BREVO_API_KEY: "clave", CORREO_REMITENTE: "cafe@ejemplo.com" };

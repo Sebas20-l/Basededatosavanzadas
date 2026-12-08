@@ -387,7 +387,9 @@ type Query {
   # ---- Catalogo publico (lo que ve el comprador) ----
   # Escuelas activas; busqueda opcional por nombre, clave o ciudad
   catalogoEscuelas(busqueda: String): [Escuela!]!
-  escuelas: [Escuela!]!
+  # Escuelas activas. conCafeterias: solo las que tienen al menos una cafeteria
+  # activa (las que puede elegir un alumno al registrarse)
+  escuelas(conCafeterias: Boolean = false): [Escuela!]!
   escuela(id: ID!): Escuela
   escuelaPorClave(clave: String!): Escuela
 
@@ -468,7 +470,12 @@ type Mutation {
     cafeteriaId: ID
     nombreEscuela: String
     ciudadEscuela: String
+    # Codigo que llego al correo (solicitarCodigoRegistro). Obligatorio si el
+    # servidor tiene configurado el envio de correos.
+    codigoVerificacion: String
   ): SesionPayload!
+  # Publica: manda al correo el codigo para confirmar que es suyo antes de crear la cuenta
+  solicitarCodigoRegistro(correo: String!, nombre: String): Boolean!
 
   # ---- Multiempresa (la escuela se registra primero) ----
   # Publico: crea la escuela y su ADMIN_ESCUELA; devuelve el codigo de invitacion
