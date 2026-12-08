@@ -230,6 +230,9 @@ const ProductoSchema = new mongoose.Schema({
     max: [120, "El tiempo de preparacion no puede pasar de 120 minutos."],
     validate: esEntero
   },
+  // Ya esta listo para entregar (aguas, refrescos, papitas): no pasa por la
+  // cocina, asi que no suma minutos al pedido
+  sinPreparacion: { type: Boolean, default: false },
   cafeteriaId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Cafeteria",

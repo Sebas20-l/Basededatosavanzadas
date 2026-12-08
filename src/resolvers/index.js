@@ -40,8 +40,10 @@ import {
   eventosDePedido,
   eventosDeCafeteria,
   ventasPorHora,
-  diaYHora
+  diaYHora,
+  scyllaDisponible
 } from "../infrastructure/scylla.js";
+import { horasPicoDesdePedidos } from "../domain/reportes.js";
 import { obtenerConCache, invalidarCache, clavesCache } from "../infrastructure/cache.js";
 import {
   iniciarSesion,
@@ -55,6 +57,7 @@ import { prepararFirmaSubida } from "../infrastructure/cloudinary.js";
 import { sincronizarEscuela, sincronizarUsuario, sincronizarSinFallar } from "../infrastructure/grafo.js";
 import { resolversRbac } from "./rbac.js";
 import { authService } from "../services/auth.service.js";
+import { cuentaService } from "../services/cuenta.service.js";
 import { ROLES } from "../domain/roles.js";
 import {
   datoInvalido,
@@ -135,6 +138,7 @@ function mapProducto(doc) {
     aplicaA: doc.aplicaA ?? [],
     extras: (doc.extras ?? []).map(String),
     tiempoPreparacionMin: doc.tiempoPreparacionMin ?? 5,
+    sinPreparacion: doc.sinPreparacion ?? false,
     agotado: !doc.disponible || doc.inventario.stock <= 0,
     cafeteriaId: doc.cafeteriaId
   };
@@ -351,13 +355,18 @@ async function tiemposDeItems(cafeteriaId, items) {
   const ids = items.map(item => item.productoId);
   ids.forEach(id => validarId(id, "producto"));
   const productos = await ProductoModel.find({ _id: { $in: ids }, cafeteriaId })
-    .select("tiempoPreparacionMin");
-  const tiempos = new Map(productos.map(p => [String(p._id), p.tiempoPreparacionMin ?? 5]));
+    .select("tiempoPreparacionMin sinPreparacion");
+  const porId = new Map(productos.map(p => [String(p._id), p]));
   return items.map(item => {
-    if (!tiempos.has(String(item.productoId))) {
+    const producto = porId.get(String(item.productoId));
+    if (!producto) {
       throw datoInvalido(`El producto ${item.productoId} no es de esta cafeteria.`);
     }
-    return { tiempoPreparacionMin: tiempos.get(String(item.productoId)), cantidad: item.cantidad };
+    return {
+      tiempoPreparacionMin: producto.tiempoPreparacionMin ?? 5,
+      sinPreparacion: producto.sinPreparacion ?? false,
+      cantidad: item.cantidad
+    };
   });
 }
 
@@ -702,7 +711,25 @@ export const resolvers = {
     horasPico: async (_, { cafeteriaId, dia }, contexto) => {
       validarId(cafeteriaId, "cafeteria");
       await autorizar(contexto, "REPORTE_VENTAS_LEER", { cafeteriaId });
-      return ventasPorHora(cafeteriaId, validarDia(dia));
+      const diaValido = validarDia(dia);
+      if (scyllaDisponible()) return ventasPorHora(cafeteriaId, diaValido);
+      // Sin ScyllaDB se calcula con los pedidos de MongoDB. Se buscan un dia antes
+      // y uno despues (por la zona horaria) y la funcion deja solo los de ese dia.
+      const inicio = new Date(`${diaValido}T00:00:00.000Z`);
+      inicio.setUTCDate(inicio.getUTCDate() - 1);
+      const fin = new Date(inicio);
+      fin.setUTCDate(fin.getUTCDate() + 3);
+      const pedidos = await PedidoModel.find(
+        {
+          cafeteriaId,
+          $or: [
+            { createdAt: { $gte: inicio, $lt: fin } },
+            { historial: { $elemMatch: { estado: "ENTREGADO", fecha: { $gte: inicio, $lt: fin } } } }
+          ]
+        },
+        { createdAt: 1, items: 1, total: 1, historial: 1 }
+      ).lean();
+      return horasPicoDesdePedidos(pedidos, diaValido, diaYHora);
     },
 
     misNotificaciones: async (_, { limite }, contexto) => {
@@ -796,6 +823,23 @@ export const resolvers = {
       return cerrarSesion(jti);
     },
 
+    // ---- Cuenta: la logica vive en src/services/cuenta.service.js ----
+    solicitarRecuperacionPassword: (_, { correo }, contexto) =>
+      cuentaService.solicitarRecuperacion(correo, contexto),
+
+    restablecerPassword: (_, { correo, codigo, nuevaPassword }, contexto) =>
+      cuentaService.restablecerPassword(correo, codigo, nuevaPassword, contexto),
+
+    cambiarPassword: async (_, { actual, nueva }, contexto) => {
+      const { usuarioId, jti } = requerirSesion(contexto);
+      return cuentaService.cambiarPassword(usuarioId, jti, actual, nueva, contexto);
+    },
+
+    actualizarMiNombre: async (_, { nombre }, contexto) => {
+      const { usuarioId } = requerirSesion(contexto);
+      return mapUsuario(await cuentaService.actualizarNombre(usuarioId, nombre));
+    },
+
     // ---- Notificaciones push ----
     // La app manda su token de FCM al iniciar sesion y cada vez que Firebase lo cambia
     registrarDispositivo: async (_, { token }, contexto) => {
@@ -826,7 +870,8 @@ export const resolvers = {
     // ---- Productos e inventario ----
     registrarProducto: async (_, {
       nombre, precio, disponible, inventario, cafeteriaId,
-      descripcion, categoria, imagenUrl, destacado, etiqueta, aplicaA, extras, tiempoPreparacionMin
+      descripcion, categoria, imagenUrl, destacado, etiqueta, aplicaA, extras, tiempoPreparacionMin,
+      sinPreparacion
     }, contexto) => {
       validarId(cafeteriaId, "cafeteria");
       // Solo quien vende en esa cafeteria (o su jefe) puede agregar al menu
@@ -838,6 +883,7 @@ export const resolvers = {
 
       // El tiempo de cocina lo pone el dueno; si el vendedor da de alta, queda el de por defecto
       await validarCambioDeTiempo(contexto, cafeteriaId, tiempoPreparacionMin, TIEMPO_POR_DEFECTO);
+      await validarCambioDeTiempo(contexto, cafeteriaId, sinPreparacion, false);
 
       // El precio debe estar en una moneda del catalogo y respetar sus decimales
       const precioFinal = await precioValidado(precio);
@@ -873,6 +919,7 @@ export const resolvers = {
         aplicaA: categoriasLimpias(aplicaA),
         extras: await extrasValidados(cafeteriaId, extras),
         tiempoPreparacionMin: productoDominio.tiempoPreparacionMin,
+        sinPreparacion: sinPreparacion ?? false,
         cafeteriaId
       }).save().catch(error => { throw validacionMongoose(error); });
 
@@ -891,9 +938,12 @@ export const resolvers = {
       await validarCambioDeTiempo(
         contexto, producto.cafeteriaId, cambios.tiempoPreparacionMin, producto.tiempoPreparacionMin ?? TIEMPO_POR_DEFECTO
       );
+      await validarCambioDeTiempo(
+        contexto, producto.cafeteriaId, cambios.sinPreparacion, producto.sinPreparacion ?? false
+      );
 
       const campos = ["nombre", "descripcion", "categoria", "imagenUrl", "destacado",
-        "etiqueta", "disponible", "tiempoPreparacionMin"];
+        "etiqueta", "disponible", "tiempoPreparacionMin", "sinPreparacion"];
       for (const campo of campos) {
         if (cambios[campo] !== undefined && cambios[campo] !== null) {
           producto[campo] = cambios[campo];
@@ -1049,7 +1099,11 @@ export const resolvers = {
             );
             item.validarCantidad();
             itemsPedido.push(item);
-            tiemposItems.push({ tiempoPreparacionMin: producto.tiempoPreparacionMin ?? 5, cantidad });
+            tiemposItems.push({
+              tiempoPreparacionMin: producto.tiempoPreparacionMin ?? 5,
+              sinPreparacion: producto.sinPreparacion ?? false,
+              cantidad
+            });
           }
 
           // Reglas de dominio: el pedido no puede ir vacio, se cobra en una sola
@@ -1113,8 +1167,11 @@ export const resolvers = {
 
       // El pedido desconto stock: lo cacheado de esos productos ya no es valido
       await invalidarProductos(cafeteriaId, [...cantidades.keys()]);
-      // Entra a la cola de cocina con los minutos que le toma prepararse
-      await agregarACola(cafeteriaId, pedidoGuardado._id, estimacion.preparacionMin);
+      // Entra a la cola de cocina con los minutos que le toma prepararse; si no
+      // hay nada que cocinar (solo aguas, refrescos...) no hace fila
+      if (estimacion.preparacionMin > 0) {
+        await agregarACola(cafeteriaId, pedidoGuardado._id, estimacion.preparacionMin);
+      }
       // Bitacora y demanda por hora en ScyllaDB
       await registrarEvento({
         pedido: pedidoGuardado,

@@ -139,13 +139,19 @@ export class Producto {
 // Regla de negocio: un pedido tarda lo que su platillo mas lento, mas 1 minuto
 // por cada pieza adicional; y espera a que la cocina saque los pedidos que ya
 // estan en cola, que se preparan de `capacidadParalela` en `capacidadParalela`.
-//   items: [{ tiempoPreparacionMin, cantidad }]
+// Los productos sinPreparacion (aguas, refrescos) no cuentan: si el pedido solo
+// trae de esos, sale de inmediato (0 minutos y sin esperar la fila).
+//   items: [{ tiempoPreparacionMin, cantidad, sinPreparacion }]
 export function calcularTiempoEstimado(items, minutosEnCola = 0, capacidadParalela = 2) {
   if (!items || items.length === 0) {
     throw new Error("No se puede estimar el tiempo de un pedido vacio.");
   }
-  const masLento = Math.max(...items.map(item => item.tiempoPreparacionMin ?? 5));
-  const piezas = items.reduce((suma, item) => suma + item.cantidad, 0);
+  const deCocina = items.filter(item => !item.sinPreparacion);
+  if (deCocina.length === 0) {
+    return { preparacionMin: 0, esperaMin: 0, totalMin: 0 };
+  }
+  const masLento = Math.max(...deCocina.map(item => item.tiempoPreparacionMin ?? 5));
+  const piezas = deCocina.reduce((suma, item) => suma + item.cantidad, 0);
   const preparacion = masLento + Math.max(0, piezas - 1);
   const espera = Math.ceil(Math.max(0, minutosEnCola) / Math.max(1, capacidadParalela));
   return { preparacionMin: preparacion, esperaMin: espera, totalMin: preparacion + espera };

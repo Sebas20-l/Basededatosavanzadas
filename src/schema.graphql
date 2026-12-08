@@ -134,6 +134,8 @@ type Producto {
   extras: [ID!]!
   # Minutos que tarda una orden; se usa para calcular la hora de recogida
   tiempoPreparacionMin: Int!
+  # Ya esta listo para entregar (ej. aguas): no suma minutos ni espera la fila
+  sinPreparacion: Boolean!
   # true si el vendedor lo pauso o ya no hay stock
   agotado: Boolean!
   cafeteriaId: ID!
@@ -330,6 +332,7 @@ input ProductoCambiosInput {
   extras: [ID!]
   disponible: Boolean
   tiempoPreparacionMin: Int
+  sinPreparacion: Boolean
 }
 
 input ItemPedidoInput {
@@ -436,7 +439,7 @@ type Query {
   eventosPedido(pedidoId: ID!): [EventoPedido!]!
   # VENDEDOR o JEFE: todo lo que paso en la cafeteria ese dia, lo mas reciente primero
   actividadCafeteria(cafeteriaId: ID!, dia: String, limite: Int = 100): [EventoPedido!]!
-  # JEFE: pedidos y ventas por hora del dia
+  # JEFE: pedidos y ventas por hora del dia (sin ScyllaDB se calcula con MongoDB)
   horasPico(cafeteriaId: ID!, dia: String): [VentaPorHora!]!
   # Avisos de cambios de estado de mis pedidos (mas recientes primero)
   misNotificaciones(limite: Int = 20): [Notificacion!]!
@@ -516,9 +519,11 @@ type Mutation {
     aplicaA: [String!]
     extras: [ID!]
     tiempoPreparacionMin: Int
+    sinPreparacion: Boolean
   ): Producto!
   # VENDEDOR o JEFE de la cafeteria: edita un platillo. El tiempoPreparacionMin
-  # solo lo puede cambiar el JEFE (dueno); el vendedor recibe 403 si lo intenta.
+  # y sinPreparacion solo los puede cambiar el JEFE (dueno); el vendedor recibe
+  # 403 si lo intenta.
   actualizarProducto(productoId: ID!, cambios: ProductoCambiosInput!): Producto!
   # VENDEDOR o JEFE: marca un platillo como agotado o disponible
   cambiarDisponibilidadProducto(productoId: ID!, disponible: Boolean!): Producto!
@@ -546,6 +551,17 @@ type Mutation {
   # - tipo PERFIL: carpeta perfiles/<usuarioId> (cualquier usuario con sesion activa).
   # - tipo PRODUCTO: carpeta productos/cafeteria_<cafeteriaId> (requiere permiso PRODUCTO_GESTIONAR en esa cafeteria).
   solicitarFirmaSubida(tipo: TipoRecursoImagen!, cafeteriaId: ID): FirmaCloudinary!
+
+  # ---- Cuenta ----
+  # Publica: manda un codigo de 6 digitos al correo (vence en 15 min). Siempre
+  # responde true, exista o no la cuenta, para no revelar quien esta registrado.
+  solicitarRecuperacionPassword(correo: String!): Boolean!
+  # Publica: cambia la contrasena con el codigo del correo y cierra las sesiones abiertas
+  restablecerPassword(correo: String!, codigo: String!, nuevaPassword: String!): Boolean!
+  # Protegida: cambia la contrasena pidiendo la actual; cierra las demas sesiones
+  cambiarPassword(actual: String!, nueva: String!): Boolean!
+  # Protegida: cambia el nombre del usuario de la sesion
+  actualizarMiNombre(nombre: String!): Usuario!
 
   # Protegida: guarda en el usuario de la sesion la URL https de su foto de perfil.
   # Debe ser una URL de Cloudinary ya subida (ej. la devuelta por la subida firmada).

@@ -178,6 +178,11 @@ export async function registrarEvento({ pedido, estado, usuarioId, fecha = new D
   }
 }
 
+// La API pregunta esto para calcular los reportes con MongoDB si ScyllaDB no esta
+export function scyllaDisponible() {
+  return disponible;
+}
+
 function requerirScylla() {
   if (!disponible) {
     throw new GraphQLError("Los reportes de eventos no estan disponibles: ScyllaDB no esta conectado.", {

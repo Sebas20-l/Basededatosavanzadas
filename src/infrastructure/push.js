@@ -137,7 +137,10 @@ export async function enviarATokens(tokens, aviso, { cuenta = leerCuentaServicio
         headers: { Authorization: `Bearer ${acceso}`, "Content-Type": "application/json" },
         body: JSON.stringify(construirMensaje(token, aviso))
       });
-      if (respuesta.ok) return;
+      if (respuesta.ok) {
+        console.log(`[PUSH] Enviado "${aviso.titulo}" a un telefono`);
+        return;
+      }
       const cuerpo = await respuesta.json().catch(() => null);
       if (tokenInvalido(respuesta.status, cuerpo)) {
         invalidos.push(token);
@@ -153,6 +156,19 @@ export async function enviarATokens(tokens, aviso, { cuenta = leerCuentaServicio
 
 export function pushConfigurado() {
   return leerCuentaServicio() !== null;
+}
+
+/** Al arrancar: deja en la consola si el push quedo activo o por que no. */
+export function avisarEstadoPush() {
+  const valor = process.env.FIREBASE_SERVICE_ACCOUNT;
+  const cuenta = leerCuentaServicio(valor);
+  if (cuenta) {
+    console.log(`Push activo (Firebase, proyecto ${cuenta.project_id})`);
+  } else if (!valor?.trim()) {
+    console.warn("AVISO: Push desactivado: falta FIREBASE_SERVICE_ACCOUNT. Los avisos solo se ven dentro de la app.");
+  } else {
+    console.warn("AVISO: Push desactivado: FIREBASE_SERVICE_ACCOUNT no es un JSON valido de cuenta de servicio (o le faltan project_id, client_email o private_key).");
+  }
 }
 
 // ---------------------------------------------------------------
@@ -188,6 +204,10 @@ export async function enviarPush(usuarioIds, aviso) {
       ids.map(async id => ({ id, tokens: await redisClient.sMembers(claveDispositivos(id)) }))
     );
     const todos = porUsuario.flatMap(u => u.tokens);
+    if (!todos.length) {
+      console.log(`[PUSH] Sin telefonos registrados para ${ids.length} usuario(s): no se envia "${aviso.titulo}"`);
+      return;
+    }
     const invalidos = new Set(await enviarATokens(todos, aviso));
     if (!invalidos.size) return;
     const multi = redisClient.multi();
