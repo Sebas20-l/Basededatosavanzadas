@@ -778,7 +778,7 @@ export const resolvers = {
       // llegan cuando un dueno registra su cafeteria (registrarMiCafeteria).
       if (!escuelaId && !cafeteriaId && nombreEscuela?.trim()) {
         throw datoInvalido(
-          "Elige tu escuela de la lista. Si no aparece, todavia no tiene cafeterias en CafeEnLinea."
+          "Elige tu escuela de la lista. Si no aparece, todavia no tiene cafeterias en Cafe Online."
         );
       }
       // Confirmar que el correo es suyo antes de crear la cuenta
@@ -801,7 +801,7 @@ export const resolvers = {
         throw datoInvalido("La escuela indicada no existe o esta suspendida.");
       }
       if (!(await CafeteriaModel.exists({ escuelaId: escuela._id, activa: true }))) {
-        throw datoInvalido("Tu escuela todavia no tiene cafeterias en CafeEnLinea.");
+        throw datoInvalido("Tu escuela todavia no tiene cafeterias en Cafe Online.");
       }
 
       const doc = await crearCuenta(

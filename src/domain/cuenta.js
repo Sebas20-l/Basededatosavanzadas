@@ -50,13 +50,13 @@ export function correoDeVerificacion(nombre, codigo) {
   const saludo = nombre ? `Hola ${nombre},` : "Hola,";
   const saludoHtml = nombre ? `Hola ${escaparHtml(nombre)},` : "Hola,";
   const texto =
-    `${saludo}\n\nTu codigo para crear tu cuenta de CafeEnLinea es: ${codigo}\n\n` +
+    `${saludo}\n\nTu codigo para crear tu cuenta de Cafe Online es: ${codigo}\n\n` +
     `Vence en ${CODIGO_MINUTOS} minutos. Si no fuiste tu, ignora este correo.`;
   const html =
-    `<p>${saludoHtml}</p><p>Tu código para crear tu cuenta de <b>CafeEnLinea</b> es:</p>` +
+    `<p>${saludoHtml}</p><p>Tu código para crear tu cuenta de <b>Cafe Online</b> es:</p>` +
     `<p style="font-size:28px;font-weight:bold;letter-spacing:6px">${codigo}</p>` +
     `<p>Vence en ${CODIGO_MINUTOS} minutos. Si no fuiste tú, ignora este correo.</p>`;
-  return { asunto: "Confirma tu correo para CafeEnLinea", texto, html };
+  return { asunto: "Confirma tu correo para Cafe Online", texto, html };
 }
 
 /** Texto y HTML del correo con el codigo. */
@@ -64,10 +64,10 @@ export function correoDeRecuperacion(nombre, codigo) {
   const saludo = nombre ? `Hola ${nombre},` : "Hola,";
   const saludoHtml = nombre ? `Hola ${escaparHtml(nombre)},` : "Hola,";
   const texto =
-    `${saludo}\n\nTu codigo para cambiar la contrasena de CafeEnLinea es: ${codigo}\n\n` +
+    `${saludo}\n\nTu codigo para cambiar la contrasena de Cafe Online es: ${codigo}\n\n` +
     `Vence en ${CODIGO_MINUTOS} minutos. Si no lo pediste, ignora este correo: tu contrasena no cambia.`;
   const html =
-    `<p>${saludoHtml}</p><p>Tu código para cambiar la contraseña de <b>CafeEnLinea</b> es:</p>` +
+    `<p>${saludoHtml}</p><p>Tu código para cambiar la contraseña de <b>Cafe Online</b> es:</p>` +
     `<p style="font-size:28px;font-weight:bold;letter-spacing:6px">${codigo}</p>` +
     `<p>Vence en ${CODIGO_MINUTOS} minutos. Si no lo pediste, ignora este correo: tu contraseña no cambia.</p>`;
   return { asunto: "Tu código para cambiar la contraseña", texto, html };
