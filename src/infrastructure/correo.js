@@ -3,7 +3,7 @@
 //
 //   BREVO_API_KEY      clave de la API de Brevo (SMTP y API -> Claves API)
 //   CORREO_REMITENTE   correo verificado en Brevo como remitente
-//   NOMBRE_REMITENTE   (opcional) nombre que ve quien recibe; por defecto CafeEnLinea
+//   NOMBRE_REMITENTE   (opcional) nombre que ve quien recibe; por defecto Cafe Online
 //
 // Sin BREVO_API_KEY o CORREO_REMITENTE no se manda nada y quien lo pide recibe
 // un error claro (la recuperacion de contrasena no puede funcionar sin correo).
@@ -17,7 +17,7 @@ export function correoConfigurado(env = process.env) {
 /** Cuerpo de la peticion a Brevo (se prueba sin red). */
 export function construirCorreo({ para, nombrePara, asunto, texto, html }, env = process.env) {
   return {
-    sender: { name: env.NOMBRE_REMITENTE?.trim() || "CafeEnLinea", email: env.CORREO_REMITENTE.trim() },
+    sender: { name: env.NOMBRE_REMITENTE?.trim() || "Cafe Online", email: env.CORREO_REMITENTE.trim() },
     to: [{ email: para, ...(nombrePara ? { name: nombrePara } : {}) }],
     subject: asunto,
     textContent: texto,

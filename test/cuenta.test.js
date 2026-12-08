@@ -54,7 +54,7 @@ test("sin clave de Brevo el correo esta desactivado", () => {
 
 test("arma la peticion para Brevo", () => {
   const cuerpo = construirCorreo({ para: "ana@ulsa.mx", nombrePara: "Ana", asunto: "A", texto: "t", html: "<p>h</p>" }, env);
-  assert.deepEqual(cuerpo.sender, { name: "CafeEnLinea", email: "cafe@ejemplo.com" });
+  assert.deepEqual(cuerpo.sender, { name: "Cafe Online", email: "cafe@ejemplo.com" });
   assert.deepEqual(cuerpo.to, [{ email: "ana@ulsa.mx", name: "Ana" }]);
 });
 
