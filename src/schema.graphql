@@ -436,7 +436,7 @@ type Query {
   eventosPedido(pedidoId: ID!): [EventoPedido!]!
   # VENDEDOR o JEFE: todo lo que paso en la cafeteria ese dia, lo mas reciente primero
   actividadCafeteria(cafeteriaId: ID!, dia: String, limite: Int = 100): [EventoPedido!]!
-  # JEFE: pedidos y ventas por hora del dia
+  # JEFE: pedidos y ventas por hora del dia (sin ScyllaDB se calcula con MongoDB)
   horasPico(cafeteriaId: ID!, dia: String): [VentaPorHora!]!
   # Avisos de cambios de estado de mis pedidos (mas recientes primero)
   misNotificaciones(limite: Int = 20): [Notificacion!]!

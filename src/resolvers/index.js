@@ -40,8 +40,10 @@ import {
   eventosDePedido,
   eventosDeCafeteria,
   ventasPorHora,
-  diaYHora
+  diaYHora,
+  scyllaDisponible
 } from "../infrastructure/scylla.js";
+import { horasPicoDesdePedidos } from "../domain/reportes.js";
 import { obtenerConCache, invalidarCache, clavesCache } from "../infrastructure/cache.js";
 import {
   iniciarSesion,
@@ -702,7 +704,25 @@ export const resolvers = {
     horasPico: async (_, { cafeteriaId, dia }, contexto) => {
       validarId(cafeteriaId, "cafeteria");
       await autorizar(contexto, "REPORTE_VENTAS_LEER", { cafeteriaId });
-      return ventasPorHora(cafeteriaId, validarDia(dia));
+      const diaValido = validarDia(dia);
+      if (scyllaDisponible()) return ventasPorHora(cafeteriaId, diaValido);
+      // Sin ScyllaDB se calcula con los pedidos de MongoDB. Se buscan un dia antes
+      // y uno despues (por la zona horaria) y la funcion deja solo los de ese dia.
+      const inicio = new Date(`${diaValido}T00:00:00.000Z`);
+      inicio.setUTCDate(inicio.getUTCDate() - 1);
+      const fin = new Date(inicio);
+      fin.setUTCDate(fin.getUTCDate() + 3);
+      const pedidos = await PedidoModel.find(
+        {
+          cafeteriaId,
+          $or: [
+            { createdAt: { $gte: inicio, $lt: fin } },
+            { historial: { $elemMatch: { estado: "ENTREGADO", fecha: { $gte: inicio, $lt: fin } } } }
+          ]
+        },
+        { createdAt: 1, items: 1, total: 1, historial: 1 }
+      ).lean();
+      return horasPicoDesdePedidos(pedidos, diaValido, diaYHora);
     },
 
     misNotificaciones: async (_, { limite }, contexto) => {
