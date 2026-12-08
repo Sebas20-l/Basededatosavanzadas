@@ -57,6 +57,7 @@ import { prepararFirmaSubida } from "../infrastructure/cloudinary.js";
 import { sincronizarEscuela, sincronizarUsuario, sincronizarSinFallar } from "../infrastructure/grafo.js";
 import { resolversRbac } from "./rbac.js";
 import { authService } from "../services/auth.service.js";
+import { cuentaService } from "../services/cuenta.service.js";
 import { ROLES } from "../domain/roles.js";
 import {
   datoInvalido,
@@ -820,6 +821,23 @@ export const resolvers = {
     logout: async (_, __, contexto) => {
       const { jti } = requerirSesion(contexto);
       return cerrarSesion(jti);
+    },
+
+    // ---- Cuenta: la logica vive en src/services/cuenta.service.js ----
+    solicitarRecuperacionPassword: (_, { correo }, contexto) =>
+      cuentaService.solicitarRecuperacion(correo, contexto),
+
+    restablecerPassword: (_, { correo, codigo, nuevaPassword }, contexto) =>
+      cuentaService.restablecerPassword(correo, codigo, nuevaPassword, contexto),
+
+    cambiarPassword: async (_, { actual, nueva }, contexto) => {
+      const { usuarioId, jti } = requerirSesion(contexto);
+      return cuentaService.cambiarPassword(usuarioId, jti, actual, nueva, contexto);
+    },
+
+    actualizarMiNombre: async (_, { nombre }, contexto) => {
+      const { usuarioId } = requerirSesion(contexto);
+      return mapUsuario(await cuentaService.actualizarNombre(usuarioId, nombre));
     },
 
     // ---- Notificaciones push ----

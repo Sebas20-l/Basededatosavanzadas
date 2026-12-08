@@ -3,6 +3,8 @@
 // - login:  firma un JWT con un jti (UUID) y guarda  SET sesion:<jti> <userId> EX <segundos>
 // - logout: DEL sesion:<jti>  -> el token queda revocado aunque su firma siga siendo valida
 // - contexto: cada peticion con token valida la firma Y que la sesion exista en Redis
+// - sesiones:<userId> (Set) guarda los jti del usuario para poder cerrar todas
+//   sus sesiones al cambiar la contrasena
 
 import { randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
@@ -10,13 +12,15 @@ import { GraphQLError } from "graphql";
 import { redisClient } from "./redis.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "secreto-solo-para-desarrollo";
-export const SESION_TTL_SEGUNDOS = parseInt(process.env.SESION_TTL_SEGUNDOS) || 3600;
+// 12 horas por defecto: un turno completo del vendedor sin que se le cierre la sesion
+export const SESION_TTL_SEGUNDOS = parseInt(process.env.SESION_TTL_SEGUNDOS) || 43200;
 
 if (!process.env.JWT_SECRET) {
   console.warn("AVISO: JWT_SECRET no esta definido en .env; se usa un secreto de desarrollo.");
 }
 
 const claveSesion = jti => `sesion:${jti}`;
+const claveSesionesDe = usuarioId => `sesiones:${usuarioId}`;
 
 // 403: hay sesion, pero el usuario no tiene permiso para esa accion.
 export function prohibido(mensaje = "No tienes permiso para realizar esta accion.") {
@@ -46,10 +50,27 @@ export async function iniciarSesion(usuario) {
     expiresIn: SESION_TTL_SEGUNDOS
   });
 
-  await redisClient.set(claveSesion(jti), String(usuarioId), { EX: SESION_TTL_SEGUNDOS });
+  await redisClient
+    .multi()
+    .set(claveSesion(jti), String(usuarioId), { EX: SESION_TTL_SEGUNDOS })
+    .sAdd(claveSesionesDe(usuarioId), jti)
+    .expire(claveSesionesDe(usuarioId), SESION_TTL_SEGUNDOS)
+    .exec();
   console.log(`[SESION] SET ${claveSesion(jti)} ${usuarioId} EX ${SESION_TTL_SEGUNDOS}`);
 
   return { token, expiraEn: SESION_TTL_SEGUNDOS, jti };
+}
+
+/** Cierra todas las sesiones del usuario menos [excepto] (la que hizo el cambio). */
+export async function cerrarSesionesDe(usuarioId, excepto = null) {
+  const jtis = await redisClient.sMembers(claveSesionesDe(usuarioId));
+  const aCerrar = jtis.filter(jti => jti !== excepto);
+  if (!aCerrar.length) return 0;
+  const multi = redisClient.multi().sRem(claveSesionesDe(usuarioId), aCerrar);
+  aCerrar.forEach(jti => multi.del(claveSesion(jti)));
+  await multi.exec();
+  console.log(`[SESION] Cerradas ${aCerrar.length} sesion(es) del usuario ${usuarioId}`);
+  return aCerrar.length;
 }
 
 export async function cerrarSesion(jti) {
