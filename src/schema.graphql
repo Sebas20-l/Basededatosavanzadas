@@ -277,6 +277,9 @@ input CuentaInput {
   nombre: String!
   correo: String!
   password: String!
+  # Codigo que llego a ese correo (solicitarCodigoRegistro). Lo piden el registro
+  # del dueno y el alta de vendedores si el servidor tiene configurado el correo.
+  codigoVerificacion: String
 }
 
 input RegistroEscuelaInput {
@@ -474,7 +477,8 @@ type Mutation {
     # servidor tiene configurado el envio de correos.
     codigoVerificacion: String
   ): SesionPayload!
-  # Publica: manda al correo el codigo para confirmar que es suyo antes de crear la cuenta
+  # Publica: manda al correo el codigo para confirmar que es suyo antes de crear la
+  # cuenta (alumno, dueno de cafeteria o vendedor que da de alta el dueno)
   solicitarCodigoRegistro(correo: String!, nombre: String): Boolean!
 
   # ---- Multiempresa (la escuela se registra primero) ----

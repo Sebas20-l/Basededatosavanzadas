@@ -46,6 +46,7 @@ import {
   cafeteriasVisibles
 } from "../domain/negocios.js";
 import { authService } from "../services/auth.service.js";
+import { cuentaService } from "../services/cuenta.service.js";
 import {
   datoInvalido,
   manejarDuplicado,
@@ -433,6 +434,8 @@ export const resolversMultiempresa = {
       await autorizar(contexto, "VENDEDOR_REGISTRAR", { cafeteriaId });
       const cafeteria = await CafeteriaModel.findById(cafeteriaId);
       if (!cafeteria) throw datoInvalido("La cafeteria no existe.");
+      // El correo del vendedor se confirma con el codigo que le llego (se lo pasa al dueno)
+      await cuentaService.verificarCodigoRegistro(cuenta.correo, cuenta.codigoVerificacion);
 
       const doc = await crearCuenta(cuenta, {
         rol: ROLES.VENDEDOR,
@@ -440,6 +443,7 @@ export const resolversMultiempresa = {
         negocioId: cafeteria.negocioId,
         cafeteriaId: cafeteria._id
       });
+      await cuentaService.consumirCodigoRegistro(doc.correo);
       authService.auditarRegistro(doc, contexto);
       await sincronizarSinFallar(`el vendedor ${doc.correo}`, () => sincronizarUsuario(doc));
       return mapUsuario(doc);
@@ -452,6 +456,8 @@ export const resolversMultiempresa = {
       const { dueno, nombreNegocio, nombreCafeteria, ubicacion } = input;
       if (!nombreNegocio?.trim()) throw datoInvalido("El negocio necesita un nombre.");
       if (!nombreCafeteria?.trim()) throw datoInvalido("La cafeteria necesita un nombre.");
+      // Confirmar que el correo del dueno es suyo antes de crear el negocio
+      await cuentaService.verificarCodigoRegistro(dueno?.correo, dueno?.codigoVerificacion);
 
       const negocioId = new mongoose.Types.ObjectId();
       const duenoId = new mongoose.Types.ObjectId();
@@ -495,6 +501,7 @@ export const resolversMultiempresa = {
         return { usuarioJefe, cafeteria };
       });
 
+      await cuentaService.consumirCodigoRegistro(usuarioJefe.correo);
       authService.auditarRegistro(usuarioJefe, contexto);
       const negocio = await NegocioModel.findById(negocioId);
       await sincronizarSinFallar(`el negocio ${negocio.nombre}`, async () => {
