@@ -54,7 +54,7 @@ import {
 } from "../infrastructure/auth.js";
 import { autorizar, puede } from "../infrastructure/autorizacion.js";
 import { prepararFirmaSubida } from "../infrastructure/cloudinary.js";
-import { sincronizarEscuela, sincronizarUsuario, sincronizarSinFallar } from "../infrastructure/grafo.js";
+import { sincronizarUsuario, sincronizarSinFallar } from "../infrastructure/grafo.js";
 import { resolversRbac } from "./rbac.js";
 import { authService } from "../services/auth.service.js";
 import { cuentaService } from "../services/cuenta.service.js";
@@ -70,7 +70,7 @@ import {
   mapUsuario,
   crearCuenta
 } from "./comun.js";
-import { resolversMultiempresa, buscarOCrearEscuela } from "./multiempresa.js";
+import { resolversMultiempresa } from "./multiempresa.js";
 import { resolversReportes } from "./reportes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -535,8 +535,12 @@ export const resolvers = {
     },
 
     // Catalogo publico: solo escuelas activas (ver tambien catalogoEscuelas)
-    escuelas: async () => {
-      const docs = await EscuelaModel.find({ activa: true }).sort({ nombre: 1 });
+    escuelas: async (_, { conCafeterias }) => {
+      const filtro = { activa: true };
+      if (conCafeterias) {
+        filtro._id = { $in: await CafeteriaModel.distinct("escuelaId", { activa: true }) };
+      }
+      const docs = await EscuelaModel.find(filtro).sort({ nombre: 1 });
       return docs.map(mapEscuela);
     },
 
@@ -767,29 +771,18 @@ export const resolvers = {
     // en el catalogo); por compatibilidad con la app tambien se acepta una
     // cafeteria, y se toma la escuela de esa cafeteria.
     registro: async (_, {
-      nombre, correo, password, escuelaId, cafeteriaId, nombreEscuela, ciudadEscuela
+      nombre, correo, password, escuelaId, cafeteriaId, nombreEscuela, codigoVerificacion
     }, contexto) => {
+      // El alumno solo elige escuelas que ya tienen cafeterias: si se creara una
+      // escuela nueva, entraria a una app sin nada que pedir. Las escuelas nuevas
+      // llegan cuando un dueno registra su cafeteria (registrarMiCafeteria).
       if (!escuelaId && !cafeteriaId && nombreEscuela?.trim()) {
-        // Escuela y cuenta en una transaccion: si el correo ya existe, la
-        // escuela nueva no se queda creada sin nadie.
-        const { doc, escuela, nueva } = await enTransaccion(async session => {
-          const resultado = await buscarOCrearEscuela(nombreEscuela, ciudadEscuela, session);
-          const cuenta = await crearCuenta(
-            { nombre, correo, password },
-            { rol: ROLES.CLIENTE, escuelaId: resultado.escuela._id },
-            session
-          );
-          return { ...resultado, doc: cuenta };
-        });
-        authService.auditarRegistro(doc, contexto);
-        await sincronizarSinFallar(`el comprador ${doc.correo}`, async () => {
-          if (nueva) await sincronizarEscuela(escuela);
-          await sincronizarUsuario(doc);
-        });
-        const { token, expiraEn } = await iniciarSesion(doc);
-        return { token, expiraEn, usuario: mapUsuario(doc) };
+        throw datoInvalido(
+          "Elige tu escuela de la lista. Si no aparece, todavia no tiene cafeterias en CafeEnLinea."
+        );
       }
-
+      // Confirmar que el correo es suyo antes de crear la cuenta
+      await cuentaService.verificarCodigoRegistro(correo, codigoVerificacion);
       let escuelaElegida = escuelaId;
       if (!escuelaElegida && cafeteriaId) {
         validarId(cafeteriaId, "cafeteria");
@@ -807,11 +800,15 @@ export const resolvers = {
       if (!escuela || !escuela.activa) {
         throw datoInvalido("La escuela indicada no existe o esta suspendida.");
       }
+      if (!(await CafeteriaModel.exists({ escuelaId: escuela._id, activa: true }))) {
+        throw datoInvalido("Tu escuela todavia no tiene cafeterias en CafeEnLinea.");
+      }
 
       const doc = await crearCuenta(
         { nombre, correo, password },
         { rol: ROLES.CLIENTE, escuelaId: escuela._id }
       );
+      await cuentaService.consumirCodigoRegistro(doc.correo);
       authService.auditarRegistro(doc, contexto);
       await sincronizarSinFallar(`el comprador ${doc.correo}`, () => sincronizarUsuario(doc));
       const { token, expiraEn } = await iniciarSesion(doc);
@@ -824,6 +821,9 @@ export const resolvers = {
     },
 
     // ---- Cuenta: la logica vive en src/services/cuenta.service.js ----
+    solicitarCodigoRegistro: (_, { correo, nombre }) =>
+      cuentaService.solicitarCodigoRegistro(correo, nombre),
+
     solicitarRecuperacionPassword: (_, { correo }, contexto) =>
       cuentaService.solicitarRecuperacion(correo, contexto),
 

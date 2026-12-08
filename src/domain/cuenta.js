@@ -45,6 +45,20 @@ export function codigoCorrecto(codigo, hashGuardado) {
 const escaparHtml = texto => String(texto).replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/** Correo con el codigo para confirmar el correo al crear la cuenta. */
+export function correoDeVerificacion(nombre, codigo) {
+  const saludo = nombre ? `Hola ${nombre},` : "Hola,";
+  const saludoHtml = nombre ? `Hola ${escaparHtml(nombre)},` : "Hola,";
+  const texto =
+    `${saludo}\n\nTu codigo para crear tu cuenta de CafeEnLinea es: ${codigo}\n\n` +
+    `Vence en ${CODIGO_MINUTOS} minutos. Si no fuiste tu, ignora este correo.`;
+  const html =
+    `<p>${saludoHtml}</p><p>Tu código para crear tu cuenta de <b>CafeEnLinea</b> es:</p>` +
+    `<p style="font-size:28px;font-weight:bold;letter-spacing:6px">${codigo}</p>` +
+    `<p>Vence en ${CODIGO_MINUTOS} minutos. Si no fuiste tú, ignora este correo.</p>`;
+  return { asunto: "Confirma tu correo para CafeEnLinea", texto, html };
+}
+
 /** Texto y HTML del correo con el codigo. */
 export function correoDeRecuperacion(nombre, codigo) {
   const saludo = nombre ? `Hola ${nombre},` : "Hola,";
