@@ -288,6 +288,8 @@ const PedidoSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 PedidoSchema.index({ cafeteriaId: 1, estado: 1, horaRecogida: 1 });
+// Recordatorios a la cocina: cada minuto se buscan los pedidos activos de las ultimas 24 h
+PedidoSchema.index({ estado: 1, createdAt: 1 });
 PedidoSchema.index({ usuarioId: 1, createdAt: -1 });
 
 export const PedidoModel = mongoose.model("Pedido", PedidoSchema);
