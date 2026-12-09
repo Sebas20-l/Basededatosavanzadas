@@ -4,6 +4,8 @@ import { randomInt } from "node:crypto";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import path from "path";
+import { conMotivo, limpiarMotivoEstado, recordatoriosDePedido } from "../domain/avisos.js";
+import { aceptacionDeTerminos } from "../domain/legal.js";
 import {
   MonedaModel,
   EstadoPedidoModel,
@@ -29,11 +31,10 @@ import {
   quitarDeCola,
   estadoCola,
   posicionEnCola,
-  minutosEnColaDe,
   CAPACIDAD_PARALELA
 } from "../infrastructure/cola.js";
-import { esCategoriaExtras, idsUnicos, tiempoAlAceptar } from "../domain/cocina.js";
-import { notificar, avisarPedidoNuevo, leerNotificaciones } from "../infrastructure/notificaciones.js";
+import { esCategoriaExtras, idsUnicos, planificarRecogida, adelantarAgenda } from "../domain/cocina.js";
+import { notificar, avisarPedidoNuevo, avisarCocina, leerNotificaciones } from "../infrastructure/notificaciones.js";
 import { registrarDispositivo, quitarDispositivo } from "../infrastructure/push.js";
 import {
   registrarEvento,
@@ -208,12 +209,14 @@ function mapPedido(doc) {
     notas: doc.notas ?? "",
     tiempoEstimadoMin: doc.tiempoEstimadoMin ?? null,
     horaRecogida: doc.horaRecogida ? doc.horaRecogida.toISOString() : null,
+    programado: Boolean(doc.horaSolicitada),
     // Pedido.codigoRecogida decide si se muestra (solo al dueno del pedido)
     codigoRecogida: doc.codigoRecogida ?? null,
     historial: (doc.historial ?? []).map(cambio => ({
       estado: cambio.estado,
       fecha: cambio.fecha.toISOString(),
-      usuarioId: cambio.usuarioId ?? null
+      usuarioId: cambio.usuarioId ?? null,
+      motivo: cambio.motivo ?? null
     })),
     creadoEn: doc.createdAt ? doc.createdAt.toISOString() : null
   };
@@ -224,10 +227,94 @@ function mapPedido(doc) {
 // -------------------------------------------------
 const ZONA_HORARIA = process.env.ZONA_HORARIA || "America/Chihuahua";
 // Estados en los que la cocina ya no trabaja en el pedido (sale de la cola)
-const ESTADOS_FUERA_DE_COLA = ["LISTO", "ENTREGADO", "CANCELADO"];
+const ESTADOS_FUERA_DE_COLA = ["LISTO", "ENTREGADO", "CANCELADO", "NO_RECOGIDO"];
 
 const horaLegible = fecha =>
   fecha.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", timeZone: ZONA_HORARIA });
+
+// Estados que siguen ocupando la cocina (su hueco en la agenda esta apartado)
+const ESTADOS_EN_COCINA = ["PENDIENTE", "ACEPTADO", "EN_PREPARACION"];
+
+// Huecos que la cocina ya tiene apartados: { inicio, fin } en ms por pedido activo.
+// Los pedidos de antes de la agenda no traen preparacionMin: se toman 5 min.
+async function agendaCocina(cafeteriaId, excluirPedidoId = null) {
+  const filtro = { cafeteriaId, estado: { $in: ESTADOS_EN_COCINA }, horaRecogida: { $ne: null } };
+  if (excluirPedidoId) filtro._id = { $ne: excluirPedidoId };
+  const docs = await PedidoModel.find(filtro).select("horaRecogida preparacionMin");
+  return docs
+    .map(doc => ({ fin: doc.horaRecogida.getTime(), minutos: doc.preparacionMin ?? 5 }))
+    .filter(hueco => hueco.minutos > 0)
+    .map(hueco => ({ inicio: hueco.fin - hueco.minutos * 60 * 1000, fin: hueco.fin }));
+}
+
+// La cocina se libero (un pedido quedo listo antes o se cancelo): los pedidos
+// "lo antes posible" se recorren a la hora mas pronta que ahora cabe, en orden de
+// llegada. Los programados no se mueven: el alumno eligio esa hora. Al alumno
+// con pedido ya aceptado se le avisa que estara antes.
+async function adelantarPedidos(cafeteriaId) {
+  const docs = await PedidoModel.find({
+    cafeteriaId,
+    estado: { $in: ESTADOS_EN_COCINA },
+    horaRecogida: { $ne: null }
+  }).sort({ createdAt: 1 });
+  const ahora = new Date();
+  const cambios = adelantarAgenda({
+    ahora,
+    capacidad: CAPACIDAD_PARALELA,
+    pedidos: docs.map(doc => ({
+      id: String(doc._id),
+      fin: doc.horaRecogida.getTime(),
+      preparacionMin: doc.preparacionMin ?? 5,
+      movible: !doc.horaSolicitada && doc.estado !== "EN_PREPARACION"
+    }))
+  });
+  for (const { id, fin } of cambios) {
+    const doc = docs.find(d => String(d._id) === id);
+    const preparacionMin = doc.preparacionMin ?? 5;
+    doc.horaRecogida = new Date(fin);
+    doc.tiempoEstimadoMin = Math.max(0, Math.round((fin - ahora) / 60000));
+    await doc.save();
+    await agregarACola(cafeteriaId, doc._id, preparacionMin, fin - preparacionMin * 60 * 1000);
+    if (doc.estado === "ACEPTADO") {
+      await notificar(doc.usuarioId, {
+        pedidoId: doc._id,
+        estado: doc.estado,
+        titulo: "Tu pedido estará antes",
+        mensaje: `¡Buenas noticias! La cocina se libero: recoge tu pedido a las ${horaLegible(doc.horaRecogida)}.`
+      });
+    }
+  }
+}
+
+// Revisa los pedidos activos y manda a la cocina los recordatorios que toquen:
+// pedidos que nadie ha aceptado y pedidos programados que ya casi hay que empezar.
+// index.js la llama cada minuto. Cada recordatorio se manda una sola vez.
+export async function revisarRecordatorios(ahora = new Date()) {
+  const docs = await PedidoModel.find({
+    estado: { $in: ["PENDIENTE", "ACEPTADO"] },
+    createdAt: { $gte: new Date(ahora.getTime() - 24 * 60 * 60 * 1000) }
+  }).select("cafeteriaId estado createdAt horaRecogida horaSolicitada preparacionMin recordatorios");
+  const personal = new Map();
+  let enviados = 0;
+  for (const doc of docs) {
+    for (const aviso of recordatoriosDePedido(doc, ahora, horaLegible)) {
+      // Se marca antes de mandarlo, solo si nadie mas lo marco: nunca sale dos veces
+      const marcado = await PedidoModel.updateOne(
+        { _id: doc._id, recordatorios: { $ne: aviso.clave } },
+        { $push: { recordatorios: aviso.clave } }
+      );
+      if (!marcado.modifiedCount) continue;
+      const clave = String(doc.cafeteriaId);
+      if (!personal.has(clave)) {
+        const cafeteria = await CafeteriaModel.findById(doc.cafeteriaId).select("negocioId");
+        personal.set(clave, cafeteria ? await personalDeCafeteria(cafeteria) : []);
+      }
+      avisarCocina(personal.get(clave), aviso);
+      enviados++;
+    }
+  }
+  return enviados;
+}
 
 function mensajeDeEstado(pedido) {
   switch (pedido.estado) {
@@ -245,6 +332,8 @@ function mensajeDeEstado(pedido) {
       return "Pedido entregado. ¡Buen provecho!";
     case "CANCELADO":
       return "Tu pedido fue cancelado y no se te cobrara.";
+    case "NO_RECOGIDO":
+      return "La cafeteria cerro tu pedido porque no pasaste a recogerlo.";
     default:
       return `Tu pedido cambio a ${pedido.estado}.`;
   }
@@ -274,29 +363,33 @@ async function devolverStock(pedido, session) {
 
 // Valida y aplica un cambio de estado; si es CANCELADO devuelve el stock en
 // la misma transaccion. Despues saca el pedido de la cola y avisa al comprador.
-async function cambiarEstado(pedido, claveNueva, usuarioId) {
+// motivo (opcional): por que se cancela o no se recogio; se guarda y va en el aviso.
+// NO_RECOGIDO no regresa stock: la comida ya se preparo.
+async function cambiarEstado(pedido, claveNueva, usuarioId, motivo = null) {
   const estadoActual = await obtenerEstadoDominio(pedido.estado);
   const estadoNuevo = await obtenerEstadoDominio(claveNueva);
   estadoActual.validarTransicion(estadoNuevo.clave);
 
   pedido.estado = estadoNuevo.clave;
-  pedido.historial.push({ estado: estadoNuevo.clave, fecha: new Date(), usuarioId });
+  pedido.historial.push({ estado: estadoNuevo.clave, fecha: new Date(), usuarioId, ...(motivo ? { motivo } : {}) });
 
-  // Al aceptarlo empieza a contar su tiempo: lo que la cocina tiene por delante
-  // en este momento mas su propia preparacion (no desde que se hizo el pedido)
-  if (estadoNuevo.clave === "ACEPTADO") {
-    const cola = await minutosEnColaDe(pedido.cafeteriaId, pedido._id);
-    if (cola) {
-      const tiempo = tiempoAlAceptar({
-        ahora: new Date(),
-        minutosAntes: cola.minutosAntes,
-        preparacionMin: cola.preparacionMin,
-        capacidadParalela: CAPACIDAD_PARALELA,
-        horaSolicitada: pedido.horaSolicitada
-      });
-      pedido.horaRecogida = tiempo.horaRecogida;
-      pedido.tiempoEstimadoMin = tiempo.tiempoEstimadoMin;
-    }
+  // Al aceptarlo se confirma su hueco en la agenda: si la cafeteria tardo en
+  // aceptarlo y su hueco ya paso, toma el siguiente libre sin quitarle el
+  // suyo a nadie. Un pedido programado conserva la hora que pidio el comprador.
+  let inicioEnCocina = null;
+  if (estadoNuevo.clave === "ACEPTADO" && pedido.preparacionMin !== 0) {
+    const ahora = new Date();
+    const preparacionMin = pedido.preparacionMin ?? 5;
+    const plan = planificarRecogida({
+      ahora,
+      preparacionMin,
+      ocupados: await agendaCocina(pedido.cafeteriaId, pedido._id),
+      capacidad: CAPACIDAD_PARALELA,
+      horaSolicitada: pedido.horaSolicitada
+    });
+    pedido.horaRecogida = plan.horaRecogida;
+    pedido.tiempoEstimadoMin = Math.max(0, Math.round((plan.horaRecogida - ahora) / 60000));
+    inicioEnCocina = plan.horaRecogida.getTime() - preparacionMin * 60 * 1000;
   }
 
   let guardado;
@@ -310,8 +403,11 @@ async function cambiarEstado(pedido, claveNueva, usuarioId) {
     guardado = await pedido.save();
   }
 
-  if (ESTADOS_FUERA_DE_COLA.includes(guardado.estado)) {
+  const liberoCocina = ESTADOS_FUERA_DE_COLA.includes(guardado.estado);
+  if (liberoCocina) {
     await quitarDeCola(guardado.cafeteriaId, guardado._id);
+  } else if (inicioEnCocina !== null) {
+    await agregarACola(guardado.cafeteriaId, guardado._id, guardado.preparacionMin ?? 5, inicioEnCocina);
   }
   // Bitacora en ScyllaDB; al entregar se suma la venta a la hora actual
   await registrarEvento({
@@ -325,8 +421,14 @@ async function cambiarEstado(pedido, claveNueva, usuarioId) {
   await notificar(guardado.usuarioId, {
     pedidoId: guardado._id,
     estado: guardado.estado,
-    mensaje: mensajeDeEstado(guardado)
+    mensaje: conMotivo(mensajeDeEstado(guardado), motivo)
   });
+  // Su hueco quedo libre: los que esperan "lo antes posible" se pueden adelantar.
+  // Si falla, el cambio de estado ya quedo hecho.
+  if (liberoCocina) {
+    adelantarPedidos(guardado.cafeteriaId).catch(error =>
+      console.warn(`[COCINA] No se pudieron adelantar pedidos: ${error.message}`));
+  }
   // El reporte de mas vendidos cuenta pedidos ENTREGADO: puede cambiar
   await invalidarCache(clavesCache.productosMasVendidos(guardado.cafeteriaId));
   return guardado;
@@ -472,7 +574,21 @@ export const resolvers = {
       contexto.auth && String(contexto.auth.usuarioId) === String(pedido.usuarioId)
         ? pedido.codigoRecogida
         : null,
-    posicionEnCola: pedido => posicionEnCola(pedido.cafeteriaId, pedido.id)
+    posicionEnCola: pedido => posicionEnCola(pedido.cafeteriaId, pedido.id),
+    // Nombre del comprador para que la cafeteria lo llame al entregar. Quien puede
+    // leer el pedido (el comprador o su cafeteria) ya paso la autorizacion de la
+    // consulta. Se guarda por peticion: la cola trae varios pedidos del mismo alumno.
+    cliente: async (pedido, _, contexto) => {
+      const id = String(pedido.usuarioId);
+      contexto.clientesPedido ??= new Map();
+      if (!contexto.clientesPedido.has(id)) {
+        contexto.clientesPedido.set(
+          id,
+          UsuarioModel.findById(id).select("nombre").lean().then(doc => (doc ? { id, nombre: doc.nombre } : null))
+        );
+      }
+      return contexto.clientesPedido.get(id);
+    }
   },
 
   // Cada producto puede mostrar su cafeteria (util en dondeHay)
@@ -679,18 +795,37 @@ export const resolvers = {
     },
 
     // Antes de pedir: "si pides ahora, recoges a las 10:25"
-    estimarRecogida: async (_, { cafeteriaId, items }) => {
+    // Con horaRecogida dice si a esa hora hay lugar en la cocina y, si no, la
+    // siguiente hora libre (los pedidos que se hicieron antes tienen prioridad)
+    estimarRecogida: async (_, { cafeteriaId, items, horaRecogida }) => {
       validarId(cafeteriaId, "cafeteria");
       if (!items.length) {
         throw datoInvalido("Agrega al menos un producto para estimar el tiempo.");
       }
+      const solicitada = horaRecogida ? new Date(horaRecogida) : null;
+      if (solicitada && Number.isNaN(solicitada.getTime())) {
+        throw datoInvalido("La hora de recogida no es una fecha valida (usa formato ISO 8601).");
+      }
       const tiempos = await tiemposDeItems(cafeteriaId, items);
-      const cola = await estadoCola(cafeteriaId);
-      const { totalMin } = calcularTiempoEstimado(tiempos, cola.minutos, CAPACIDAD_PARALELA);
+      const { preparacionMin } = calcularTiempoEstimado(tiempos, 0, CAPACIDAD_PARALELA);
+      const [cola, ocupados] = await Promise.all([estadoCola(cafeteriaId), agendaCocina(cafeteriaId)]);
+      const ahora = new Date();
+      const plan = planificarRecogida({
+        ahora,
+        preparacionMin,
+        ocupados,
+        capacidad: CAPACIDAD_PARALELA,
+        // Antes de lo que tarda la cocina no se puede: se responde con la mas pronta
+        horaSolicitada: solicitada
+      });
+      const disponible = plan.disponible && (!solicitada || solicitada >= plan.masTemprana);
+      const hora = solicitada && !disponible ? (plan.horaSugerida ?? plan.masTemprana) : plan.horaRecogida;
       return {
-        tiempoEstimadoMin: totalMin,
-        horaRecogida: new Date(Date.now() + totalMin * 60 * 1000).toISOString(),
-        pedidosEnCola: cola.pedidos
+        tiempoEstimadoMin: Math.max(0, Math.round((hora - ahora) / 60000)),
+        horaRecogida: hora.toISOString(),
+        pedidosEnCola: cola.pedidos,
+        masTemprana: plan.masTemprana.toISOString(),
+        disponible
       };
     },
 
@@ -771,8 +906,15 @@ export const resolvers = {
     // en el catalogo); por compatibilidad con la app tambien se acepta una
     // cafeteria, y se toma la escuela de esa cafeteria.
     registro: async (_, {
-      nombre, correo, password, escuelaId, cafeteriaId, nombreEscuela, codigoVerificacion
+      nombre, correo, password, escuelaId, cafeteriaId, nombreEscuela, codigoVerificacion, aceptaTerminos
     }, contexto) => {
+      // Como en cualquier app: sin aceptar los terminos no hay cuenta
+      let terminos;
+      try {
+        terminos = aceptacionDeTerminos(aceptaTerminos);
+      } catch (error) {
+        throw datoInvalido(error.message);
+      }
       // El alumno solo elige escuelas que ya tienen cafeterias: si se creara una
       // escuela nueva, entraria a una app sin nada que pedir. Las escuelas nuevas
       // llegan cuando un dueno registra su cafeteria (registrarMiCafeteria).
@@ -806,7 +948,7 @@ export const resolvers = {
 
       const doc = await crearCuenta(
         { nombre, correo, password },
-        { rol: ROLES.CLIENTE, escuelaId: escuela._id }
+        { rol: ROLES.CLIENTE, escuelaId: escuela._id, ...terminos }
       );
       await cuentaService.consumirCodigoRegistro(doc.correo);
       authService.auditarRegistro(doc, contexto);
@@ -1050,8 +1192,8 @@ export const resolvers = {
         cantidades.set(clave, (cantidades.get(clave) ?? 0) + cantidad);
       }
 
-      // Cuanto trabajo tiene ya la cocina (cola en Redis)
-      const cola = await estadoCola(cafeteriaId);
+      // Huecos que la cocina ya tiene apartados por los pedidos que llegaron antes
+      const ocupados = await agendaCocina(cafeteriaId);
 
       // Crear el pedido y descontar el stock es UNA sola operacion: si algo
       // falla (sin stock, monedas mezcladas...), la transaccion se revierte y
@@ -1113,18 +1255,39 @@ export const resolvers = {
           const moneda = await obtenerMonedaDominio(pedidoDominio.validarUnaSolaMoneda());
           const total = pedidoDominio.calcularTotal(moneda);
 
-          // Pickup: cuanto tarda y a que hora se recoge
-          estimacion = calcularTiempoEstimado(tiemposItems, cola.minutos, CAPACIDAD_PARALELA);
+          // Pickup: cuanto tarda y a que hora se recoge. Quien pidio primero
+          // conserva su hueco; este pedido toma el siguiente libre.
+          estimacion = calcularTiempoEstimado(tiemposItems, 0, CAPACIDAD_PARALELA);
           const ahora = new Date();
-          const masTemprana = new Date(ahora.getTime() + estimacion.totalMin * 60 * 1000);
-          let recogida = masTemprana;
-          if (horaRecogida) {
-            recogida = new Date(horaRecogida);
+          const solicitada = horaRecogida ? new Date(horaRecogida) : null;
+          const plan = planificarRecogida({
+            ahora,
+            preparacionMin: estimacion.preparacionMin,
+            ocupados,
+            capacidad: CAPACIDAD_PARALELA,
+            horaSolicitada: solicitada && !Number.isNaN(solicitada.getTime()) ? solicitada : null
+          });
+          let recogida = plan.horaRecogida;
+          if (solicitada) {
             try {
-              validarHoraRecogida(recogida, masTemprana, ahora);
+              validarHoraRecogida(solicitada, plan.masTemprana, ahora);
             } catch (error) {
-              throw datoInvalido(error.message);
+              if (Number.isNaN(solicitada.getTime()) || solicitada >= plan.masTemprana) {
+                throw datoInvalido(error.message);
+              }
+              throw datoInvalido(
+                `Lo mas pronto que puede estar tu pedido es a las ${horaLegible(plan.masTemprana)}; elige esa hora o una posterior.`
+              );
             }
+            if (!plan.disponible) {
+              const opciones = plan.horaAntes
+                ? `Puedes recogerlo a las ${horaLegible(plan.horaAntes)} o a las ${horaLegible(plan.horaDespues)}.`
+                : `La siguiente hora libre es a las ${horaLegible(plan.horaDespues)}.`;
+              throw datoInvalido(
+                `A las ${horaLegible(solicitada)} la cocina ya tiene apartados pedidos que se hicieron antes. ${opciones}`
+              );
+            }
+            recogida = solicitada;
           }
 
           const [doc] = await PedidoModel.create(
@@ -1145,7 +1308,8 @@ export const resolvers = {
                 historial: [{ estado: estadoInicial.clave, fecha: ahora, usuarioId }],
                 tiempoEstimadoMin: Math.round((recogida - ahora) / 60000),
                 horaRecogida: recogida,
-                horaSolicitada: horaRecogida ? recogida : undefined,
+                horaSolicitada: solicitada ? recogida : undefined,
+                preparacionMin: estimacion.preparacionMin,
                 codigoRecogida: String(randomInt(0, 10000)).padStart(4, "0"),
                 notas: notas ?? ""
               }
@@ -1170,7 +1334,8 @@ export const resolvers = {
       // Entra a la cola de cocina con los minutos que le toma prepararse; si no
       // hay nada que cocinar (solo aguas, refrescos...) no hace fila
       if (estimacion.preparacionMin > 0) {
-        await agregarACola(cafeteriaId, pedidoGuardado._id, estimacion.preparacionMin);
+        const inicio = pedidoGuardado.horaRecogida.getTime() - estimacion.preparacionMin * 60 * 1000;
+        await agregarACola(cafeteriaId, pedidoGuardado._id, estimacion.preparacionMin, inicio);
       }
       // Bitacora y demanda por hora en ScyllaDB
       await registrarEvento({
@@ -1182,7 +1347,7 @@ export const resolvers = {
       });
       // Push a la cocina; si falla la consulta, el pedido ya quedo hecho
       personalDeCafeteria(cafeteria)
-        .then(ids => avisarPedidoNuevo(ids, pedidoGuardado))
+        .then(ids => avisarPedidoNuevo(ids, pedidoGuardado, horaLegible))
         .catch(error => console.warn(`[PUSH] Sin aviso de pedido nuevo: ${error.message}`));
       return mapPedido(pedidoGuardado);
     },
@@ -1208,8 +1373,14 @@ export const resolvers = {
 
     // El vendedor avanza el pedido. Las transiciones validas salen del catalogo
     // de estados. Para ENTREGADO hay que dar el codigo que muestra el comprador.
-    actualizarEstadoPedido: async (_, { pedidoId, nuevoEstado, codigoRecogida }, contexto) => {
+    actualizarEstadoPedido: async (_, { pedidoId, nuevoEstado, codigoRecogida, motivo }, contexto) => {
       validarId(pedidoId, "pedido");
+      let motivoLimpio;
+      try {
+        motivoLimpio = limpiarMotivoEstado(motivo);
+      } catch (error) {
+        throw datoInvalido(error.message);
+      }
       const doc = await PedidoModel.findById(pedidoId);
       if (!doc) {
         throw new Error("El pedido no existe.");
@@ -1222,7 +1393,7 @@ export const resolvers = {
       if (clave === "ENTREGADO" && doc.codigoRecogida && codigoRecogida !== doc.codigoRecogida) {
         throw datoInvalido("El codigo de recogida no coincide. Pideselo al comprador.");
       }
-      return mapPedido(await cambiarEstado(doc, clave, usuarioId));
+      return mapPedido(await cambiarEstado(doc, clave, usuarioId, motivoLimpio));
     },
 
     // Genera parametros y firma de Cloudinary para autorizar subidas directas desde clientes.

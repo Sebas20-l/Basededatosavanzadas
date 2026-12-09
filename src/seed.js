@@ -41,7 +41,7 @@ const monedas = [
 // una fila aqui, sin tocar el codigo de los resolvers.
 //
 //   PENDIENTE -> ACEPTADO -> EN_PREPARACION -> LISTO -> ENTREGADO
-//        \-----------\-> CANCELADO
+//        \-----------\-> CANCELADO                \-> NO_RECOGIDO
 const estadosPedido = [
   {
     clave: "PENDIENTE",
@@ -73,7 +73,8 @@ const estadosPedido = [
     orden: 4,
     esInicial: false,
     esFinal: false,
-    transiciones: ["ENTREGADO"]
+    // NO_RECOGIDO: el comprador nunca paso por el (no se regresa el stock)
+    transiciones: ["ENTREGADO", "NO_RECOGIDO"]
   },
   {
     clave: "ENTREGADO",
@@ -87,6 +88,14 @@ const estadosPedido = [
     clave: "CANCELADO",
     nombre: "Cancelado",
     orden: 6,
+    esInicial: false,
+    esFinal: true,
+    transiciones: []
+  },
+  {
+    clave: "NO_RECOGIDO",
+    nombre: "No recogido",
+    orden: 7,
     esInicial: false,
     esFinal: true,
     transiciones: []

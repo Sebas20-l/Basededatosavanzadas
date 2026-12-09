@@ -161,6 +161,8 @@ type CambioEstado {
   fecha: String!
   # Quien hizo el cambio
   usuarioId: ID
+  # Por que se cancelo o no se recogio (opcional)
+  motivo: String
 }
 
 type Pedido {
@@ -177,12 +179,22 @@ type Pedido {
   tiempoEstimadoMin: Int
   # Fecha ISO 8601
   horaRecogida: String
+  # true si el comprador eligio la hora de recogida (pedido programado)
+  programado: Boolean!
   # Solo lo ve el comprador; lo muestra al recoger
   codigoRecogida: String
   # 1 = el siguiente en la cocina; null si ya salio de la cola
   posicionEnCola: Int
   historial: [CambioEstado!]!
   creadoEn: String
+  # Quien hizo el pedido (para que la cafeteria lo llame al entregar)
+  cliente: ClientePedido
+}
+
+# Solo lo que la cafeteria necesita para entregar: el nombre del comprador
+type ClientePedido {
+  id: ID!
+  nombre: String!
 }
 
 type EstimacionRecogida {
@@ -190,6 +202,11 @@ type EstimacionRecogida {
   # Fecha ISO 8601
   horaRecogida: String!
   pedidosEnCola: Int!
+  # Lo mas pronto que puede estar el pedido (ISO 8601)
+  masTemprana: String!
+  # Si se pregunto por una hora: true si a esa hora la cocina tiene lugar.
+  # Si es false, horaRecogida trae la siguiente hora libre.
+  disponible: Boolean!
 }
 
 # Ventas de una cafeteria (pipeline de agregacion de MongoDB)
@@ -200,6 +217,8 @@ type ResumenCafeteria {
   pedidos: Int!
   entregados: Int!
   cancelados: Int!
+  # Listos que el comprador nunca recogio
+  noRecogidos: Int!
   # Solo cuenta pedidos ENTREGADO
   ingresos: Dinero!
   ticketPromedio: Dinero!
@@ -307,6 +326,8 @@ input RegistroCafeteriaInput {
   escuelaId: ID
   nombreEscuela: String
   ciudadEscuela: String
+  # Obligatorio: el dueno acepto los Terminos y condiciones y el Aviso de privacidad
+  aceptaTerminos: Boolean
 }
 
 input DineroInput {
@@ -429,8 +450,9 @@ type Query {
   pedidosPorCafeteria(cafeteriaId: ID!): [Pedido!]!
   # VENDEDOR: pedidos activos de la cafeteria, por hora de recogida
   colaCafeteria(cafeteriaId: ID!): [Pedido!]!
-  # Publica: tiempo y hora de recogida si se pide ahora
-  estimarRecogida(cafeteriaId: ID!, items: [ItemPedidoInput!]!): EstimacionRecogida!
+  # Publica: tiempo y hora de recogida si se pide ahora. Con horaRecogida (ISO 8601)
+  # dice si a esa hora hay lugar; los pedidos hechos antes conservan su hueco.
+  estimarRecogida(cafeteriaId: ID!, items: [ItemPedidoInput!]!, horaRecogida: String): EstimacionRecogida!
   # ---- Reportes desde MongoDB (agregaciones) ----
   # JEFE: ventas de cada cafeteria de su negocio (sin negocioId usa el suyo)
   resumenNegocio(negocioId: ID): [ResumenCafeteria!]!
@@ -476,6 +498,8 @@ type Mutation {
     # Codigo que llego al correo (solicitarCodigoRegistro). Obligatorio si el
     # servidor tiene configurado el envio de correos.
     codigoVerificacion: String
+    # Obligatorio: el alumno acepto los Terminos y condiciones y el Aviso de privacidad
+    aceptaTerminos: Boolean
   ): SesionPayload!
   # Publica: manda al correo el codigo para confirmar que es suyo antes de crear la
   # cuenta (alumno, dueno de cafeteria o vendedor que da de alta el dueno)
@@ -544,6 +568,8 @@ type Mutation {
 
   # Protegida: el pedido es del usuario de la sesion. Descuenta el stock en una transaccion.
   # horaRecogida (ISO 8601) es opcional: sin ella se usa la hora estimada mas pronta.
+  # Quien pidio primero conserva su lugar en la cocina: si a la hora pedida ya no hay
+  # lugar, se rechaza con la siguiente hora libre.
   crearPedido(
     cafeteriaId: ID!
     items: [ItemPedidoInput!]!
@@ -552,9 +578,10 @@ type Mutation {
     usuarioId: ID @deprecated(reason: "El pedido siempre es del usuario de la sesion.")
   ): Pedido!
   # VENDEDOR o JEFE. Para pasar a ENTREGADO se pide el codigo de recogida del comprador.
-  # Al pasar a ACEPTADO empieza a contar el tiempo: se recalcula la hora de recogida
-  # con lo que la cocina tiene por delante en ese momento.
-  actualizarEstadoPedido(pedidoId: ID!, nuevoEstado: String!, codigoRecogida: String): Pedido!
+  # Al pasar a ACEPTADO se confirma su hueco en la cocina; si ya paso, toma el siguiente
+  # libre. Un pedido programado conserva la hora que pidio el comprador.
+  # motivo (opcional, max. 200): por que se cancela o no se recogio; le llega al comprador.
+  actualizarEstadoPedido(pedidoId: ID!, nuevoEstado: String!, codigoRecogida: String, motivo: String): Pedido!
   # Comprador: cancela su pedido mientras siga PENDIENTE; se regresa el stock
   cancelarPedido(pedidoId: ID!): Pedido!
 

@@ -149,6 +149,10 @@ const UsuarioSchema = new mongoose.Schema({
     required: [true, "El usuario necesita un rol."],
     enum: { values: LISTA_ROLES, message: "El rol \"{VALUE}\" no existe." }
   },
+  // Cuando acepto los terminos al registrarse y que version (las cuentas de
+  // antes de la casilla no lo tienen)
+  terminosAceptadosEn: { type: Date },
+  versionTerminos: { type: String },
   // Todos pertenecen a una escuela, excepto el admin de la plataforma
   escuelaId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -253,7 +257,9 @@ const ItemPedidoSchema = new mongoose.Schema({
 const CambioEstadoSchema = new mongoose.Schema({
   estado: { type: String, required: true },
   fecha: { type: Date, required: true, default: Date.now },
-  usuarioId: { type: mongoose.Schema.Types.ObjectId, ref: "Usuario" }
+  usuarioId: { type: mongoose.Schema.Types.ObjectId, ref: "Usuario" },
+  // Por que se cancelo o no se recogio (lo escribe la cafeteria; opcional)
+  motivo: { type: String, maxlength: 200 }
 }, { _id: false });
 
 const PedidoSchema = new mongoose.Schema({
@@ -270,6 +276,10 @@ const PedidoSchema = new mongoose.Schema({
   // ---- Pickup ----
   tiempoEstimadoMin: { type: Number, min: 0 },
   horaRecogida: { type: Date },
+  // Minutos de cocina del pedido: aparta en la agenda [horaRecogida - preparacionMin, horaRecogida)
+  preparacionMin: { type: Number, min: 0 },
+  // Recordatorios que ya se mandaron a la cocina (SIN_ACEPTAR, PREPARAR): uno de cada uno
+  recordatorios: { type: [String], default: undefined },
   // Hora que pidio el comprador (si programo su pedido); al aceptarlo no se adelanta
   horaSolicitada: { type: Date },
   // Codigo que el comprador muestra al recoger (solo el lo ve)

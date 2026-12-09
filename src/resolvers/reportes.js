@@ -47,6 +47,7 @@ async function resumenPorCafeteria(filtroCafeterias) {
         pedidos: { $sum: 1 },
         entregados: { $sum: { $cond: [{ $eq: ["$estado", "ENTREGADO"] }, 1, 0] } },
         cancelados: { $sum: { $cond: [{ $eq: ["$estado", "CANCELADO"] }, 1, 0] } },
+        noRecogidos: { $sum: { $cond: [{ $eq: ["$estado", "NO_RECOGIDO"] }, 1, 0] } },
         ingresos: { $sum: { $cond: [{ $eq: ["$estado", "ENTREGADO"] }, "$total.monto", 0] } }
       }
     },
@@ -71,6 +72,7 @@ async function resumenPorCafeteria(filtroCafeterias) {
     pedidos: fila.pedidos,
     entregados: fila.entregados,
     cancelados: fila.cancelados,
+    noRecogidos: fila.noRecogidos,
     ingresos: { monto: redondear(fila.ingresos, fila._id.moneda), moneda: fila._id.moneda },
     ticketPromedio: { monto: redondear(fila.ticketPromedio, fila._id.moneda), moneda: fila._id.moneda }
   }));
@@ -84,6 +86,7 @@ async function resumenPorCafeteria(filtroCafeterias) {
         pedidos: 0,
         entregados: 0,
         cancelados: 0,
+        noRecogidos: 0,
         ingresos: { monto: 0, moneda: "MXN" },
         ticketPromedio: { monto: 0, moneda: "MXN" }
       });
