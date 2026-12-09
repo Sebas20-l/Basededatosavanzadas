@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calcularTiempoEstimado } from "../src/domain/entities.js";
-import { tiempoAlAceptar } from "../src/domain/cocina.js";
+import { planificarRecogida } from "../src/domain/cocina.js";
 
 const agua = cantidad => ({ tiempoPreparacionMin: 1, cantidad, sinPreparacion: true });
 const torta = cantidad => ({ tiempoPreparacionMin: 8, cantidad, sinPreparacion: false });
@@ -24,9 +24,10 @@ test("los productos sin la marca se calculan como antes", () => {
   assert.equal(r.totalMin, 7);
 });
 
-test("al aceptar un pedido sin nada que cocinar no espera la fila", () => {
+test("un pedido sin nada que cocinar no aparta cocina ni espera la agenda", () => {
   const ahora = new Date("2026-12-08T18:00:00.000Z");
-  const r = tiempoAlAceptar({ ahora, minutosAntes: 40, preparacionMin: 0, capacidadParalela: 2 });
-  assert.equal(r.esperaMin, 0);
-  assert.equal(r.tiempoEstimadoMin, 0);
+  const ocupados = [{ inicio: ahora.getTime(), fin: ahora.getTime() + 40 * 60 * 1000 }];
+  const r = planificarRecogida({ ahora, preparacionMin: 0, ocupados, capacidad: 1 });
+  assert.equal(r.horaRecogida.toISOString(), ahora.toISOString());
+  assert.equal(r.disponible, true);
 });

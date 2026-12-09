@@ -1,24 +1,25 @@
 // Cola de cocina de cada cafeteria en Redis.
 //
-//   cola:<cafeteriaId>       Sorted Set: pedidoId con score = hora en que entro (ms).
-//                            ZRANK da la posicion del pedido en la fila.
+//   cola:<cafeteriaId>       Sorted Set: pedidoId con score = hora en que la cocina
+//                            debe empezarlo (ms). ZRANK da la posicion en la fila:
+//                            un pedido programado para mas tarde va detras.
 //   cola:<cafeteriaId>:min   Hash: pedidoId -> minutos de preparacion del pedido.
 //                            La suma dice cuanto trabajo tiene la cocina por delante.
 //
 // Un pedido entra al crearse y sale cuando esta LISTO, ENTREGADO o CANCELADO.
 
 import { redisClient } from "./redis.js";
-import { minutosAntesDe } from "../domain/cocina.js";
 
 export const CAPACIDAD_PARALELA = parseInt(process.env.CAPACIDAD_PARALELA) || 2;
 
 const claveCola = cafeteriaId => `cola:${cafeteriaId}`;
 const claveMinutos = cafeteriaId => `cola:${cafeteriaId}:min`;
 
-export async function agregarACola(cafeteriaId, pedidoId, minutos) {
+// Tambien sirve para recorrerlo en la fila si cambia la hora en que se empieza
+export async function agregarACola(cafeteriaId, pedidoId, minutos, inicioMs = Date.now()) {
   await redisClient
     .multi()
-    .zAdd(claveCola(cafeteriaId), { score: Date.now(), value: String(pedidoId) })
+    .zAdd(claveCola(cafeteriaId), { score: inicioMs, value: String(pedidoId) })
     .hSet(claveMinutos(cafeteriaId), String(pedidoId), String(minutos))
     .exec();
 }
@@ -38,17 +39,6 @@ export async function estadoCola(cafeteriaId) {
     pedidos: minutos.length,
     minutos: minutos.reduce((suma, valor) => suma + (parseInt(valor) || 0), 0)
   };
-}
-
-// Minutos de cocina que van antes de este pedido y los suyos; null si ya no esta en la cola
-export async function minutosEnColaDe(cafeteriaId, pedidoId) {
-  const [orden, minutos] = await Promise.all([
-    redisClient.zRange(claveCola(cafeteriaId), 0, -1),
-    redisClient.hGetAll(claveMinutos(cafeteriaId))
-  ]);
-  const minutosAntes = minutosAntesDe(orden, minutos, pedidoId);
-  if (minutosAntes === null) return null;
-  return { minutosAntes, preparacionMin: parseInt(minutos[String(pedidoId)]) || 0 };
 }
 
 // 1 = el siguiente en salir; null si el pedido ya no esta en la cola

@@ -47,6 +47,7 @@ import {
 } from "../domain/negocios.js";
 import { authService } from "../services/auth.service.js";
 import { cuentaService } from "../services/cuenta.service.js";
+import { aceptacionDeTerminos } from "../domain/legal.js";
 import {
   datoInvalido,
   manejarDuplicado,
@@ -456,6 +457,13 @@ export const resolversMultiempresa = {
       const { dueno, nombreNegocio, nombreCafeteria, ubicacion } = input;
       if (!nombreNegocio?.trim()) throw datoInvalido("El negocio necesita un nombre.");
       if (!nombreCafeteria?.trim()) throw datoInvalido("La cafeteria necesita un nombre.");
+      // Como en cualquier app: sin aceptar los terminos no hay cuenta
+      let terminos;
+      try {
+        terminos = aceptacionDeTerminos(input.aceptaTerminos);
+      } catch (error) {
+        throw datoInvalido(error.message);
+      }
       // Confirmar que el correo del dueno es suyo antes de crear el negocio
       await cuentaService.verificarCodigoRegistro(dueno?.correo, dueno?.codigoVerificacion);
 
@@ -495,7 +503,7 @@ export const resolversMultiempresa = {
         // El JEFE pertenece a la escuela de su primera cafeteria
         const usuarioJefe = await crearCuenta(
           dueno,
-          { _id: duenoId, rol: ROLES.JEFE, escuelaId: escuela._id, negocioId },
+          { _id: duenoId, rol: ROLES.JEFE, escuelaId: escuela._id, negocioId, ...terminos },
           session
         );
         return { usuarioJefe, cafeteria };

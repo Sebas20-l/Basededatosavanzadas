@@ -12,7 +12,7 @@ import { avisarEstadoPush } from "./infrastructure/push.js";
 import { avisarEstadoCorreo } from "./infrastructure/correo.js";
 import { initRabbitMQ } from "./infrastructure/rabbitmq.js";
 import { construirContexto } from "./infrastructure/auth.js";
-import { resolvers } from "./resolvers/index.js";
+import { resolvers, revisarRecordatorios } from "./resolvers/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const typeDefs = readFileSync(path.join(__dirname, "schema.graphql"), "utf8");
@@ -37,3 +37,10 @@ const { url } = await startStandaloneServer(server, {
 });
 
 console.log(`Pide y Recoge levantado en: ${url}`);
+
+// Cada minuto: recordatorios a la cocina de pedidos sin aceptar y de pedidos
+// programados que ya casi hay que empezar (por si se le olvidan)
+const CADA_MS = (parseInt(process.env.RECORDATORIOS_CADA_SEG) || 60) * 1000;
+setInterval(() => {
+  revisarRecordatorios().catch(error => console.warn(`[RECORDATORIOS] ${error.message}`));
+}, CADA_MS);

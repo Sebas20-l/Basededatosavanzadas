@@ -16,7 +16,8 @@ const TTL_SEGUNDOS = 7 * 24 * 60 * 60;
 const claveLista = usuarioId => `notificaciones:${usuarioId}`;
 export const canalUsuario = usuarioId => `pedidos:usuario:${usuarioId}`;
 
-export async function notificar(usuarioId, { pedidoId, estado, mensaje }) {
+// titulo (opcional): si no viene, se usa el del estado ("Pedido aceptado"...)
+export async function notificar(usuarioId, { pedidoId, estado, mensaje, titulo = null }) {
   const aviso = JSON.stringify({
     pedidoId: String(pedidoId),
     estado,
@@ -33,7 +34,7 @@ export async function notificar(usuarioId, { pedidoId, estado, mensaje }) {
   console.log(`[AVISO] ${canalUsuario(usuarioId)}: ${mensaje}`);
   // Sin await: el push no frena la respuesta al vendedor (enviarPush nunca lanza)
   enviarPush([usuarioId], {
-    titulo: tituloDeEstado(estado),
+    titulo: titulo ?? tituloDeEstado(estado),
     cuerpo: mensaje,
     datos: { tipo: "PEDIDO_ESTADO", pedidoId: String(pedidoId), estado }
   });
@@ -41,9 +42,16 @@ export async function notificar(usuarioId, { pedidoId, estado, mensaje }) {
 
 // Al vendedor y al dueño cuando entra un pedido. Solo push: misNotificaciones
 // es la lista del comprador.
-export function avisarPedidoNuevo(destinatarios, pedido) {
+// formatoHora: como se escribe la hora de un pedido programado ("6:00 p. m.")
+export function avisarPedidoNuevo(destinatarios, pedido, formatoHora) {
   if (!destinatarios.length) return;
-  enviarPush(destinatarios, avisoPedidoNuevo(pedido));
+  enviarPush(destinatarios, avisoPedidoNuevo(pedido, formatoHora));
+}
+
+// Recordatorio a la cocina (pedido sin aceptar o programado por empezar). Solo push.
+export function avisarCocina(destinatarios, { titulo, cuerpo, datos }) {
+  if (!destinatarios.length) return;
+  enviarPush(destinatarios, { titulo, cuerpo, datos });
 }
 
 export async function leerNotificaciones(usuarioId, limite = 20) {
