@@ -21,7 +21,9 @@ test("el codigo se compara contra su hash, sin guardar el codigo", () => {
 });
 
 test("reglas de la contrasena", () => {
-  assert.match(problemaConPassword("123"), /al menos 6/);
+  assert.match(problemaConPassword("123"), /al menos 8/);
+  assert.match(problemaConPassword("solamenteletras"), /una letra y un numero/);
+  assert.match(problemaConPassword("12345678"), /una letra y un numero/);
   assert.equal(problemaConPassword("secreta1"), null);
   assert.match(problemaConPassword("x".repeat(73)), /72/);
 });
