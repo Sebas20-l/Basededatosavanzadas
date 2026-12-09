@@ -253,7 +253,9 @@ const ItemPedidoSchema = new mongoose.Schema({
 const CambioEstadoSchema = new mongoose.Schema({
   estado: { type: String, required: true },
   fecha: { type: Date, required: true, default: Date.now },
-  usuarioId: { type: mongoose.Schema.Types.ObjectId, ref: "Usuario" }
+  usuarioId: { type: mongoose.Schema.Types.ObjectId, ref: "Usuario" },
+  // Por que se cancelo o no se recogio (lo escribe la cafeteria; opcional)
+  motivo: { type: String, maxlength: 200 }
 }, { _id: false });
 
 const PedidoSchema = new mongoose.Schema({

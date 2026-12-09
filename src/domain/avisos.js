@@ -8,6 +8,7 @@ export function tituloDeEstado(estado) {
     case "LISTO": return "¡Tu pedido está listo!";
     case "ENTREGADO": return "Pedido entregado";
     case "CANCELADO": return "Pedido cancelado";
+    case "NO_RECOGIDO": return "Pedido no recogido";
     default: return "Tu pedido cambió";
   }
 }
@@ -21,4 +22,28 @@ export function avisoPedidoNuevo(pedido) {
     cuerpo: `${piezas} ${piezas === 1 ? "pieza" : "piezas"} por $${monto.toFixed(2)} ${moneda}.`,
     datos: { tipo: "PEDIDO_NUEVO", pedidoId: String(pedido._id ?? pedido.id), estado: pedido.estado }
   };
+}
+
+/** Maximo de caracteres del motivo de un cambio de estado (cancelar, no recogido). */
+export const MOTIVO_ESTADO_MAX = 200;
+
+/**
+ * Motivo opcional de un cambio de estado: sin espacios de mas; null si viene vacio.
+ * Lanza si es demasiado largo.
+ */
+export function limpiarMotivoEstado(motivo) {
+  if (motivo === undefined || motivo === null) return null;
+  const limpio = String(motivo).trim().replace(/\s+/g, " ");
+  if (!limpio) return null;
+  if (limpio.length > MOTIVO_ESTADO_MAX) {
+    throw new Error(`El motivo no puede pasar de ${MOTIVO_ESTADO_MAX} caracteres.`);
+  }
+  return limpio;
+}
+
+/** Agrega el motivo al mensaje del push: "Tu pedido fue cancelado. Motivo: sin existencias." */
+export function conMotivo(mensaje, motivo) {
+  if (!motivo) return mensaje;
+  const punto = /[.!?]$/.test(motivo) ? "" : ".";
+  return `${mensaje} Motivo: ${motivo}${punto}`;
 }

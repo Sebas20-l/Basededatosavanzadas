@@ -4,6 +4,7 @@ import { randomInt } from "node:crypto";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import path from "path";
+import { conMotivo, limpiarMotivoEstado } from "../domain/avisos.js";
 import {
   MonedaModel,
   EstadoPedidoModel,
@@ -213,7 +214,8 @@ function mapPedido(doc) {
     historial: (doc.historial ?? []).map(cambio => ({
       estado: cambio.estado,
       fecha: cambio.fecha.toISOString(),
-      usuarioId: cambio.usuarioId ?? null
+      usuarioId: cambio.usuarioId ?? null,
+      motivo: cambio.motivo ?? null
     })),
     creadoEn: doc.createdAt ? doc.createdAt.toISOString() : null
   };
@@ -224,7 +226,7 @@ function mapPedido(doc) {
 // -------------------------------------------------
 const ZONA_HORARIA = process.env.ZONA_HORARIA || "America/Chihuahua";
 // Estados en los que la cocina ya no trabaja en el pedido (sale de la cola)
-const ESTADOS_FUERA_DE_COLA = ["LISTO", "ENTREGADO", "CANCELADO"];
+const ESTADOS_FUERA_DE_COLA = ["LISTO", "ENTREGADO", "CANCELADO", "NO_RECOGIDO"];
 
 const horaLegible = fecha =>
   fecha.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", timeZone: ZONA_HORARIA });
@@ -245,6 +247,8 @@ function mensajeDeEstado(pedido) {
       return "Pedido entregado. ¡Buen provecho!";
     case "CANCELADO":
       return "Tu pedido fue cancelado y no se te cobrara.";
+    case "NO_RECOGIDO":
+      return "La cafeteria cerro tu pedido porque no pasaste a recogerlo.";
     default:
       return `Tu pedido cambio a ${pedido.estado}.`;
   }
@@ -274,13 +278,15 @@ async function devolverStock(pedido, session) {
 
 // Valida y aplica un cambio de estado; si es CANCELADO devuelve el stock en
 // la misma transaccion. Despues saca el pedido de la cola y avisa al comprador.
-async function cambiarEstado(pedido, claveNueva, usuarioId) {
+// motivo (opcional): por que se cancela o no se recogio; se guarda y va en el aviso.
+// NO_RECOGIDO no regresa stock: la comida ya se preparo.
+async function cambiarEstado(pedido, claveNueva, usuarioId, motivo = null) {
   const estadoActual = await obtenerEstadoDominio(pedido.estado);
   const estadoNuevo = await obtenerEstadoDominio(claveNueva);
   estadoActual.validarTransicion(estadoNuevo.clave);
 
   pedido.estado = estadoNuevo.clave;
-  pedido.historial.push({ estado: estadoNuevo.clave, fecha: new Date(), usuarioId });
+  pedido.historial.push({ estado: estadoNuevo.clave, fecha: new Date(), usuarioId, ...(motivo ? { motivo } : {}) });
 
   // Al aceptarlo empieza a contar su tiempo: lo que la cocina tiene por delante
   // en este momento mas su propia preparacion (no desde que se hizo el pedido)
@@ -325,7 +331,7 @@ async function cambiarEstado(pedido, claveNueva, usuarioId) {
   await notificar(guardado.usuarioId, {
     pedidoId: guardado._id,
     estado: guardado.estado,
-    mensaje: mensajeDeEstado(guardado)
+    mensaje: conMotivo(mensajeDeEstado(guardado), motivo)
   });
   // El reporte de mas vendidos cuenta pedidos ENTREGADO: puede cambiar
   await invalidarCache(clavesCache.productosMasVendidos(guardado.cafeteriaId));
@@ -472,7 +478,21 @@ export const resolvers = {
       contexto.auth && String(contexto.auth.usuarioId) === String(pedido.usuarioId)
         ? pedido.codigoRecogida
         : null,
-    posicionEnCola: pedido => posicionEnCola(pedido.cafeteriaId, pedido.id)
+    posicionEnCola: pedido => posicionEnCola(pedido.cafeteriaId, pedido.id),
+    // Nombre del comprador para que la cafeteria lo llame al entregar. Quien puede
+    // leer el pedido (el comprador o su cafeteria) ya paso la autorizacion de la
+    // consulta. Se guarda por peticion: la cola trae varios pedidos del mismo alumno.
+    cliente: async (pedido, _, contexto) => {
+      const id = String(pedido.usuarioId);
+      contexto.clientesPedido ??= new Map();
+      if (!contexto.clientesPedido.has(id)) {
+        contexto.clientesPedido.set(
+          id,
+          UsuarioModel.findById(id).select("nombre").lean().then(doc => (doc ? { id, nombre: doc.nombre } : null))
+        );
+      }
+      return contexto.clientesPedido.get(id);
+    }
   },
 
   // Cada producto puede mostrar su cafeteria (util en dondeHay)
@@ -1208,8 +1228,14 @@ export const resolvers = {
 
     // El vendedor avanza el pedido. Las transiciones validas salen del catalogo
     // de estados. Para ENTREGADO hay que dar el codigo que muestra el comprador.
-    actualizarEstadoPedido: async (_, { pedidoId, nuevoEstado, codigoRecogida }, contexto) => {
+    actualizarEstadoPedido: async (_, { pedidoId, nuevoEstado, codigoRecogida, motivo }, contexto) => {
       validarId(pedidoId, "pedido");
+      let motivoLimpio;
+      try {
+        motivoLimpio = limpiarMotivoEstado(motivo);
+      } catch (error) {
+        throw datoInvalido(error.message);
+      }
       const doc = await PedidoModel.findById(pedidoId);
       if (!doc) {
         throw new Error("El pedido no existe.");
@@ -1222,7 +1248,7 @@ export const resolvers = {
       if (clave === "ENTREGADO" && doc.codigoRecogida && codigoRecogida !== doc.codigoRecogida) {
         throw datoInvalido("El codigo de recogida no coincide. Pideselo al comprador.");
       }
-      return mapPedido(await cambiarEstado(doc, clave, usuarioId));
+      return mapPedido(await cambiarEstado(doc, clave, usuarioId, motivoLimpio));
     },
 
     // Genera parametros y firma de Cloudinary para autorizar subidas directas desde clientes.

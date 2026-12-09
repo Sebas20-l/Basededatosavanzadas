@@ -161,6 +161,8 @@ type CambioEstado {
   fecha: String!
   # Quien hizo el cambio
   usuarioId: ID
+  # Por que se cancelo o no se recogio (opcional)
+  motivo: String
 }
 
 type Pedido {
@@ -183,6 +185,14 @@ type Pedido {
   posicionEnCola: Int
   historial: [CambioEstado!]!
   creadoEn: String
+  # Quien hizo el pedido (para que la cafeteria lo llame al entregar)
+  cliente: ClientePedido
+}
+
+# Solo lo que la cafeteria necesita para entregar: el nombre del comprador
+type ClientePedido {
+  id: ID!
+  nombre: String!
 }
 
 type EstimacionRecogida {
@@ -200,6 +210,8 @@ type ResumenCafeteria {
   pedidos: Int!
   entregados: Int!
   cancelados: Int!
+  # Listos que el comprador nunca recogio
+  noRecogidos: Int!
   # Solo cuenta pedidos ENTREGADO
   ingresos: Dinero!
   ticketPromedio: Dinero!
@@ -554,7 +566,8 @@ type Mutation {
   # VENDEDOR o JEFE. Para pasar a ENTREGADO se pide el codigo de recogida del comprador.
   # Al pasar a ACEPTADO empieza a contar el tiempo: se recalcula la hora de recogida
   # con lo que la cocina tiene por delante en ese momento.
-  actualizarEstadoPedido(pedidoId: ID!, nuevoEstado: String!, codigoRecogida: String): Pedido!
+  # motivo (opcional, max. 200): por que se cancela o no se recogio; le llega al comprador.
+  actualizarEstadoPedido(pedidoId: ID!, nuevoEstado: String!, codigoRecogida: String, motivo: String): Pedido!
   # Comprador: cancela su pedido mientras siga PENDIENTE; se regresa el stock
   cancelarPedido(pedidoId: ID!): Pedido!
 
