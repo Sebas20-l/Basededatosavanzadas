@@ -297,7 +297,7 @@ Las lecturas desde Redis quedan **por debajo de 1.5 ms**.
 
 **Archivo:** [`src/infrastructure/auth.js`](../src/infrastructure/auth.js)
 
-- **Registro** (`mutation registrarUsuario`): normaliza nombre y correo, valida el formato del correo, exige una contraseña de al menos 6 caracteres y verifica que la cafetería exista y esté activa. La contraseña se guarda únicamente como hash bcrypt; el correo tiene índice único en MongoDB.
+- **Registro** (`mutation registrarUsuario`): normaliza nombre y correo, valida el formato del correo, exige una contraseña de al menos 8 caracteres con al menos una letra y un número y verifica que la cafetería exista y esté activa. La contraseña se guarda únicamente como hash bcrypt; el correo tiene índice único en MongoDB.
 - **Login** (`mutation login(correo, password)`): compara la contraseña con su hash `bcrypt` guardado en MongoDB. Si coincide, firma un JWT con `jti = crypto.randomUUID()` y registra la sesión:
   ```
   SET sesion:<jti> <userId> EX 3600

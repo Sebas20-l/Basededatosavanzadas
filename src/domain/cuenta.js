@@ -2,7 +2,7 @@
 
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 
-export const PASSWORD_MIN = 6;
+export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 72; // bcrypt ignora lo que pase de 72 bytes
 export const NOMBRE_MAX = 80;
 export const CODIGO_MINUTOS = 15;
@@ -13,6 +13,7 @@ export function problemaConPassword(password) {
   const texto = String(password ?? "");
   if (texto.length < PASSWORD_MIN) return `La contrasena debe tener al menos ${PASSWORD_MIN} caracteres.`;
   if (Buffer.byteLength(texto, "utf8") > PASSWORD_MAX) return `La contrasena no puede pasar de ${PASSWORD_MAX} caracteres.`;
+  if (!/\p{L}/u.test(texto) || !/\p{N}/u.test(texto)) return "La contrasena debe tener al menos una letra y un numero.";
   return null;
 }
 

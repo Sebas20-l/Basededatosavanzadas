@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import { GraphQLError } from "graphql";
 import { UsuarioModel } from "../infrastructure/mongoose-models.js";
 import { validarLigasDeRol } from "../domain/roles.js";
+import { problemaConPassword } from "../domain/cuenta.js";
 
 // -------------------------------------------------
 // Errores
@@ -113,7 +114,6 @@ export async function enTransaccion(fn) {
 // Cuentas de usuario
 // -------------------------------------------------
 const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PASSWORD_MIN = 6;
 
 // Valida los datos de la cuenta y las ligas de su rol, y la guarda.
 //   cuenta: { nombre, correo, password }
@@ -128,8 +128,9 @@ export async function crearCuenta({ nombre, correo, password }, ligas, session =
   if (correoLimpio.length > 254 || !FORMATO_CORREO.test(correoLimpio)) {
     throw datoInvalido("El correo no tiene un formato valido.");
   }
-  if (String(password ?? "").length < PASSWORD_MIN) {
-    throw datoInvalido(`La contrasena debe tener al menos ${PASSWORD_MIN} caracteres.`);
+  const problemaPassword = problemaConPassword(password);
+  if (problemaPassword) {
+    throw datoInvalido(problemaPassword);
   }
   try {
     validarLigasDeRol(ligas);
